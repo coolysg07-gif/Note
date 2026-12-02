@@ -1,0 +1,168 @@
+class_name FoldersPage
+extends Control
+## 폴더 목록 → 폴더 상세(링크 목록).
+
+var _content: Control
+var _detail: bool = false
+var _detail_id: String = ""
+
+
+func _ready() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	_content = Control.new()
+	_content.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_content)
+	Store.changed.connect(_refresh)
+	_refresh()
+
+
+func _refresh() -> void:
+	for c: Node in _content.get_children():
+		_content.remove_child(c)
+		c.queue_free()
+	if _detail and (_detail_id.is_empty() or not Store.get_folder(_detail_id).is_empty()):
+		_build_detail()
+	else:
+		_detail = false
+		_build_list()
+
+
+func _margin(left: int = 32) -> MarginContainer:
+	var m: MarginContainer = MarginContainer.new()
+	m.add_theme_constant_override("margin_left", left)
+	m.add_theme_constant_override("margin_right", 32)
+	return m
+
+
+func _build_list() -> void:
+	var col: VBoxContainer = VBoxContainer.new()
+	col.set_anchors_preset(Control.PRESET_FULL_RECT)
+	col.add_theme_constant_override("separation", 16)
+	_content.add_child(col)
+	var top: MarginContainer = _margin()
+	var row: HBoxContainer = HBoxContainer.new()
+	var head: Label = UiKit.header("폴더")
+	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(head)
+	var nb: Button = UiKit.icon_button("새 폴더", "plus", _new_folder)
+	nb.custom_minimum_size = Vector2(260, UiKit.MIN_TOUCH)
+	row.add_child(nb)
+	top.add_child(row)
+	col.add_child(top)
+
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	col.add_child(scroll)
+	var m: MarginContainer = _margin()
+	m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(m)
+	var box: VBoxContainer = VBoxContainer.new()
+	box.add_theme_constant_override("separation", 16)
+	m.add_child(box)
+
+	box.add_child(_folder_row("", "미분류"))
+	for f: Dictionary in Store.sorted_folders():
+		box.add_child(_folder_row(str(f["id"]), str(f["name"])))
+	if Store.folders.is_empty():
+		var hint: Label = UiKit.muted_label("'새 폴더'를 눌러 폴더를 만들어 보세요", 32)
+		hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		hint.custom_minimum_size = Vector2(0, 200)
+		hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		box.add_child(hint)
+
+
+func _folder_row(id: String, folder_name: String) -> Pressable:
+	var item: Pressable = Pressable.new()
+	item.custom_minimum_size = Vector2(0, 144)
+	item.add_theme_stylebox_override("panel", UiKit.card())
+	var m: MarginContainer = MarginContainer.new()
+	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	m.add_theme_constant_override("margin_left", 32)
+	m.add_theme_constant_override("margin_right", 32)
+	item.add_child(m)
+	var row: HBoxContainer = HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	m.add_child(row)
+	var fi: TextureRect = TextureRect.new()
+	fi.texture = UiKit.icon("folder")
+	fi.modulate = UiKit.COLOR_ACCENT
+	fi.custom_minimum_size = Vector2(64, 64)
+	fi.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	fi.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	fi.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fi.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(fi)
+	var name_l: Label = Label.new()
+	name_l.text = "  " + folder_name
+	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(name_l)
+	var cnt: Label = UiKit.muted_label("%d개" % Store.link_count(id), 32)
+	cnt.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(cnt)
+	var chev: TextureRect = TextureRect.new()
+	chev.texture = UiKit.icon("chevron_right")
+	chev.modulate = UiKit.COLOR_MUTED
+	chev.custom_minimum_size = Vector2(48, 48)
+	chev.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	chev.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	chev.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	chev.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(chev)
+	item.tapped.connect(func() -> void:
+		_detail = true
+		_detail_id = id
+		_refresh())
+	if not id.is_empty():
+		item.long_pressed.connect(func() -> void: _folder_menu(id))
+	return item
+
+
+func _folder_menu(id: String) -> void:
+	var fname: String = Store.folder_name(id)
+	Dlg.actions(fname, [
+		{"text": "이름 바꾸기", "icon": "edit", "call": func() -> void:
+			Dlg.text_input("폴더 이름 바꾸기", fname, func(t: String) -> void: Store.rename_folder(id, t))},
+		{"text": "삭제", "icon": "trash", "call": func() -> void:
+			Dlg.confirm("'%s' 폴더를 삭제할까요?\n안에 있는 링크 %d개는 지워지지 않고 '미분류'로 옮겨져요." % [fname, Store.link_count(id)],
+				func() -> void:
+					Store.delete_folder(id)
+					Dlg.toast("폴더를 삭제했어요"), "삭제")},
+	])
+
+
+func _new_folder() -> void:
+	Dlg.text_input("새 폴더", "", func(t: String) -> void: Store.add_folder(t))
+
+
+func _build_detail() -> void:
+	var col: VBoxContainer = VBoxContainer.new()
+	col.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_content.add_child(col)
+	var top: MarginContainer = _margin(16)
+	var row: HBoxContainer = HBoxContainer.new()
+	var back: Button = UiKit.icon_button("뒤로", "back", func() -> void:
+		_detail = false
+		_refresh())
+	back.custom_minimum_size = Vector2(200, UiKit.MIN_TOUCH)
+	row.add_child(back)
+	var head: Label = UiKit.header(Store.folder_name(_detail_id))
+	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	head.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	row.add_child(head)
+	if not _detail_id.is_empty():
+		var mb: Button = UiKit.icon_button("관리", "more", func() -> void: _folder_menu(_detail_id))
+		mb.custom_minimum_size = Vector2(200, UiKit.MIN_TOUCH)
+		row.add_child(mb)
+	top.add_child(row)
+	col.add_child(top)
+	var list: LinkList = LinkList.new()
+	list.empty_text = "이 폴더에는 링크가 없어요"
+	list.link_tapped.connect(Dlg.open_link)
+	list.link_long_pressed.connect(Dlg.link_menu)
+	list.set_links(Store.links_in_folder(_detail_id))
+	col.add_child(list)
+	_content.add_child(UiKit.fab(func() -> void: Dlg.link_editor({}, "", _detail_id)))
