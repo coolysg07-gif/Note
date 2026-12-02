@@ -154,9 +154,11 @@ func update_link(id: String, fields: Dictionary) -> bool:
 	var l: Dictionary = get_link(id)
 	if l.is_empty():
 		return false
-	for key: String in ["folder_id", "url", "title", "site_name", "thumbnail_path", "memo"]:
+	for key: String in ["folder_id", "url", "title", "site_name", "thumbnail_path", "memo", "amount_text"]:
 		if fields.has(key):
 			l[key] = str(fields[key])
+	if fields.has("price"):
+		l["price"] = maxi(int(fields["price"]), 0)
 	if fields.has("tags"):
 		l["tags"] = _clean_tags(fields["tags"])
 	_commit()
@@ -218,6 +220,21 @@ func search(query: String) -> Array[Dictionary]:
 	return out
 
 
+## 폴더별, 단위별로 가장 싼 링크 id 모음. 같은 단위 상품이 2개 이상일 때만 표시한다. 미분류 폴더는 비교하지 않는다.
+func cheapest_ids() -> Dictionary:
+	var out: Dictionary = {}
+	for f: Dictionary in folders:
+		for g: Dictionary in PriceUtil.groups(links_in_folder(str(f["id"]))):
+			var items: Array = g["items"]
+			if items.size() < 2:
+				continue
+			var lowest: float = float(items[0]["value"])
+			for it: Dictionary in items:
+				if PriceUtil.is_lowest(float(it["value"]), lowest):
+					out[str((it["link"] as Dictionary)["id"])] = true
+	return out
+
+
 # ---------- 정리 ----------
 
 func _clean_tags(raw: Variant) -> Array:
@@ -240,6 +257,8 @@ func _clean_link(d: Dictionary, make_new: bool) -> Dictionary:
 		"site_name": str(d.get("site_name", "")),
 		"thumbnail_path": str(d.get("thumbnail_path", "")),
 		"memo": str(d.get("memo", "")),
+		"price": maxi(int(d.get("price", 0)), 0),
+		"amount_text": str(d.get("amount_text", "")),
 		"tags": _clean_tags(d.get("tags", [])),
 		"created_at": int(d.get("created_at", _now())),
 	}

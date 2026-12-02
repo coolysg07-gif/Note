@@ -20,6 +20,7 @@ func _initialize() -> void:
 			"title": "저장한 글 제목 %d 번째, 조금 길게 써서 두 줄이 넘어가는지도 확인해 봅니다" % i,
 			"folder_id": fids[i % 3] if i % 4 != 0 else "",
 			"tags": ["태그%d" % (i % 3), "한글"], "memo": "메모 %d" % i,
+			"price": 3000 + i * 700 if i % 3 != 2 else 0, "amount_text": ["500g", "1kg", "200g x 3"][i % 3],
 		})
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
@@ -34,7 +35,20 @@ func _initialize() -> void:
 			await process_frame
 			await process_frame
 		root.get_texture().get_image().save_png("%s/tab%d.png" % [out_dir, tab])
-	root.get_node("Dlg").link_editor()
+	var fp: Node = (main.get("_pages") as Array)[1]
+	fp.set("_detail", true)
+	fp.set("_detail_id", fids[1])
+	fp.call("_refresh")
+	(main.get("_buttons") as Array)[1].pressed.emit()
+	await process_frame
+	await process_frame
+	root.get_texture().get_image().save_png("%s/detail.png" % out_dir)
+	root.get_node("Dlg").price_compare(fids[1])
+	await process_frame
+	await process_frame
+	await process_frame
+	root.get_texture().get_image().save_png("%s/compare.png" % out_dir)
+	root.get_node("Dlg").link_editor({"id": "x", "url": "https://a.com", "price": 5000, "amount_text": "500g"})
 	await process_frame
 	await process_frame
 	await process_frame

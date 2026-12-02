@@ -44,57 +44,29 @@ func toast(msg: String) -> void:
 	_toast_tween.tween_property(_toast_panel, "modulate:a", 0.0, 0.4)
 
 
-func _show(dlg: Window) -> void:
-	add_child(dlg)
-	dlg.close_requested.connect(dlg.queue_free)
-	dlg.popup_centered(Vector2i(960, 200))
-
-
-func _style(dlg: AcceptDialog) -> void:
-	dlg.get_ok_button().custom_minimum_size = Vector2(0, 100)
-	dlg.get_label().add_theme_font_size_override("font_size", 36)
-	if dlg is ConfirmationDialog:
-		(dlg as ConfirmationDialog).get_cancel_button().custom_minimum_size = Vector2(0, 100)
-		(dlg as ConfirmationDialog).cancel_button_text = "취소"
-	dlg.canceled.connect(dlg.queue_free)
-	# 한글 조합 중인 글자가 확정되기 전에 창이 닫혀 사라지지 않도록, 닫기는 핸들러가 직접 한다.
-	dlg.dialog_hide_on_ok = false
-
-
-func _settle() -> void:
-	await get_tree().process_frame
-	await get_tree().process_frame
+func _message(text: String) -> Label:
+	var l: Label = Label.new()
+	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(860, 0)
+	return l
 
 
 func confirm(text: String, on_ok: Callable, ok_text: String = "확인") -> void:
-	var dlg: ConfirmationDialog = ConfirmationDialog.new()
-	dlg.dialog_text = text
-	dlg.dialog_autowrap = true
-	dlg.ok_button_text = ok_text
-	dlg.confirmed.connect(on_ok)
-	dlg.confirmed.connect(dlg.queue_free)
-	_style(dlg)
-	_show(dlg)
+	_modal("확인", _message(text), ok_text, func() -> bool:
+		on_ok.call()
+		return true)
 
 
 func info(title: String, text: String) -> void:
-	var dlg: AcceptDialog = AcceptDialog.new()
-	dlg.title = title
-	dlg.dialog_text = text
-	dlg.dialog_autowrap = true
-	dlg.ok_button_text = "확인"
-	dlg.confirmed.connect(dlg.queue_free)
-	_style(dlg)
-	_show(dlg)
+	_modal(title, _message(text), "확인", func() -> bool: return true, false)
 
 
-## 항목: [{"text": String, "call": Callable}, ...]. 항목을 누르면 닫고 실행한다.
+## 항목: [{"text": String, "icon": String(선택), "call": Callable}, ...]. 항목을 누르면 닫고 실행한다.
 func actions(title: String, items: Array) -> void:
-	var dlg: AcceptDialog = AcceptDialog.new()
-	dlg.title = title
-	dlg.get_ok_button().visible = false
 	var box: VBoxContainer = VBoxContainer.new()
 	box.add_theme_constant_override("separation", 12)
+	var holder: Array = []
 	for it: Dictionary in items:
 		var b: Button = UiKit.button(str(it["text"]))
 		if it.has("icon"):
@@ -102,17 +74,15 @@ func actions(title: String, items: Array) -> void:
 			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var cb: Callable = it["call"]
 		b.pressed.connect(func() -> void:
-			dlg.queue_free()
+			(holder[0] as Node).queue_free()
 			cb.call_deferred())
 		box.add_child(b)
-	box.add_child(UiKit.icon_button("닫기", "close", dlg.queue_free))
-	dlg.add_child(box)
-	_show(dlg)
+	holder.append(_modal(title, box, "닫기", func() -> bool: return true, false))
 
 
 ## 직접 만든 입력창. AcceptDialog의 엔터 처리가 한글 조합 중인 글자를 자르는 문제를 피한다.
 ## on_ok는 닫아도 되면 true를 돌려준다. 반환: 입력창 레이어(닫으려면 queue_free).
-func _modal(title: String, content: Control, ok_text: String, on_ok: Callable) -> CanvasLayer:
+func _modal(title: String, content: Control, ok_text: String, on_ok: Callable, show_cancel: bool = true) -> CanvasLayer:
 	var layer: CanvasLayer = CanvasLayer.new()
 	layer.layer = 50
 	var dim: ColorRect = ColorRect.new()
@@ -144,7 +114,10 @@ func _modal(title: String, content: Control, ok_text: String, on_ok: Callable) -
 	var cancel: Button = UiKit.button("취소", layer.queue_free)
 	cancel.focus_mode = Control.FOCUS_NONE
 	cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(cancel)
+	if show_cancel:
+		row.add_child(cancel)
+	else:
+		cancel.free()
 	var ok: Button = UiKit.button(ok_text, func() -> void:
 		ImeGuard.flush_all(content)
 		if on_ok.call():
@@ -214,6 +187,10 @@ func link_editor(link: Dictionary = {}, prefill_url: String = "", folder_id: Str
 
 	var url_edit: LineEdit = UiKit.line_edit("example.com (https:// 는 생략 가능)", str(link.get("url", prefill_url)))
 	var title_edit: LineEdit = UiKit.line_edit("제목 (비워 두면 자동으로 채워요)", str(link.get("title", "")))
+	var old_price: int = int(link.get("price", 0))
+	var price_edit: LineEdit = UiKit.line_edit("가격 (원, 가격을 비교할 때만)", str(old_price) if old_price > 0 else "")
+	price_edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER
+	var amount_edit: LineEdit = UiKit.line_edit("용량/수량 (예: 500g, 1.5L, 12개, 200g x 3)", str(link.get("amount_text", "")))
 	var tags_edit: LineEdit = UiKit.line_edit("태그 (띄어쓰기로 구분)", _tags_text(link))
 	var memo_edit: LineEdit = UiKit.line_edit("한 줄 메모", str(link.get("memo", "")))
 	var folder_opt: OptionButton = OptionButton.new()
@@ -226,7 +203,7 @@ func link_editor(link: Dictionary = {}, prefill_url: String = "", folder_id: Str
 		folder_opt.add_item(str(f["name"]))
 	folder_opt.select(maxi(folder_ids.find(current_folder), 0))
 
-	for pair: Array in [["주소", url_edit], ["제목", title_edit], ["폴더", folder_opt], ["태그", tags_edit], ["메모", memo_edit]]:
+	for pair: Array in [["주소", url_edit], ["제목", title_edit], ["폴더", folder_opt], ["가격", price_edit], ["용량/수량", amount_edit], ["태그", tags_edit], ["메모", memo_edit]]:
 		box.add_child(UiKit.muted_label(pair[0], 30))
 		box.add_child(pair[1])
 	if editing:
@@ -234,7 +211,12 @@ func link_editor(link: Dictionary = {}, prefill_url: String = "", folder_id: Str
 			toast("가져오는 중...")
 			_fill_preview(str(link["id"]), true)))
 
-	_modal("링크 편집" if editing else "링크 추가", box, "저장", func() -> bool:
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 1000)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(box)
+	_modal("링크 편집" if editing else "링크 추가", scroll, "저장", func() -> bool:
 		var url: String = UrlUtil.normalize(url_edit.text)
 		if not UrlUtil.is_valid(url):
 			toast("올바른 링크가 아니에요")
@@ -243,7 +225,16 @@ func link_editor(link: Dictionary = {}, prefill_url: String = "", folder_id: Str
 		if not dup.is_empty() and str(dup["id"]) != str(link.get("id", "")):
 			toast("이미 저장된 링크예요 (%s)" % Store.folder_name(str(dup["folder_id"])))
 			return false
+		var price_text: String = price_edit.text.replace(",", "").replace("원", "").strip_edges()
+		if not price_text.is_empty() and not (price_text.is_valid_int() and price_text.to_int() >= 0):
+			toast("가격은 숫자로 입력해 주세요")
+			return false
+		if not PriceUtil.parse_amount(amount_edit.text)["ok"]:
+			toast("용량/수량을 읽지 못했어요 (예: 500g, 1.5L, 12개)")
+			return false
 		var fields: Dictionary = {
+			"price": price_text.to_int() if not price_text.is_empty() else 0,
+			"amount_text": amount_edit.text.strip_edges(),
 			"url": url, "title": title_edit.text.strip_edges(),
 			"folder_id": folder_ids[folder_opt.selected],
 			"tags": Array(tags_edit.text.replace(",", " ").split(" ", false)),
@@ -257,6 +248,70 @@ func link_editor(link: Dictionary = {}, prefill_url: String = "", folder_id: Str
 			toast("저장했어요")
 			_fill_preview(str(created["id"]), false)
 		return true)
+
+
+## 폴더 안에서 같은 단위끼리 환산가를 비교해 보여 준다.
+func price_compare(folder_id: String) -> void:
+	var groups: Array = PriceUtil.groups(Store.links_in_folder(folder_id))
+	var col: VBoxContainer = VBoxContainer.new()
+	col.add_theme_constant_override("separation", 12)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if groups.is_empty():
+		col.add_child(UiKit.muted_label("가격을 입력한 링크가 없어요.\n링크 편집에서 가격과 용량/수량을 넣어 주세요.", 32))
+	for g: Dictionary in groups:
+		var items: Array = g["items"]
+		var head: Label = Label.new()
+		head.text = "%s 가격 순위" % g["label"]
+		head.add_theme_font_size_override("font_size", 40)
+		col.add_child(head)
+		var lowest: float = float(items[0]["value"])
+		var rank: int = 0
+		for it: Dictionary in items:
+			rank += 1
+			var link: Dictionary = it["link"]
+			var value: float = float(it["value"])
+			var is_low: bool = PriceUtil.is_lowest(value, lowest) and items.size() > 1
+			var card: PanelContainer = PanelContainer.new()
+			card.add_theme_stylebox_override("panel", UiKit.box(Color("#DCFCE7") if is_low else UiKit.COLOR_SOFT, 20))
+			var m: MarginContainer = MarginContainer.new()
+			for side: String in ["left", "right", "top", "bottom"]:
+				m.add_theme_constant_override("margin_" + side, 20)
+			card.add_child(m)
+			var v: VBoxContainer = VBoxContainer.new()
+			m.add_child(v)
+			var title: String = str(link["title"]) if not str(link["title"]).is_empty() else UrlUtil.domain(str(link["url"]))
+			var t: Label = Label.new()
+			t.text = "%d. %s" % [rank, title]
+			t.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+			t.max_lines_visible = 2
+			t.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			t.custom_minimum_size = Vector2(100, 0)
+			v.add_child(t)
+			var amount: String = str(link["amount_text"])
+			var detail: String = "%s%s → %s %s" % [
+				PriceUtil.format_won(float(int(link["price"]))),
+				(" · " + amount) if not amount.is_empty() else "",
+				g["label"], PriceUtil.format_won(value)]
+			var d: Label = UiKit.muted_label(detail, 32)
+			d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			d.custom_minimum_size = Vector2(100, 0)
+			v.add_child(d)
+			if items.size() > 1:
+				var note: Label = Label.new()
+				note.add_theme_font_size_override("font_size", 30)
+				if is_low:
+					note.text = "최저가"
+					note.add_theme_color_override("font_color", Color("#166534"))
+				else:
+					note.text = "최저가보다 %d%% 비싸요" % int(roundf((value / lowest - 1.0) * 100.0))
+					note.add_theme_color_override("font_color", Color("#B91C1C"))
+				v.add_child(note)
+			col.add_child(card)
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 900)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.add_child(col)
+	_modal("가격 비교 — %s" % Store.folder_name(folder_id), scroll, "닫기", func() -> bool: return true, false)
 
 
 func _tags_text(link: Dictionary) -> String:

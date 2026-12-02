@@ -137,6 +137,51 @@ func _new_folder() -> void:
 	Dlg.text_input("새 폴더", "", func(t: String) -> void: Store.add_folder(t))
 
 
+## 가격을 입력한 링크가 있으면 단위별 최저가를 한눈에 보여 준다. 누르면 전체 순위.
+func _price_summary() -> Control:
+	if _detail_id.is_empty():
+		return null
+	var groups: Array = PriceUtil.groups(Store.links_in_folder(_detail_id))
+	if groups.is_empty():
+		return null
+	var card: Pressable = Pressable.new()
+	card.add_theme_stylebox_override("panel", UiKit.box(UiKit.COLOR_SOFT, 20))
+	card.tapped.connect(func() -> void: Dlg.price_compare(_detail_id))
+	var m: MarginContainer = MarginContainer.new()
+	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for side: String in ["left", "right", "top", "bottom"]:
+		m.add_theme_constant_override("margin_" + side, 20)
+	card.add_child(m)
+	var v: VBoxContainer = VBoxContainer.new()
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	m.add_child(v)
+	var head: Label = Label.new()
+	head.text = "가격 비교 (눌러서 전체 보기)"
+	head.add_theme_font_size_override("font_size", 30)
+	head.add_theme_color_override("font_color", UiKit.COLOR_ACCENT)
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(head)
+	for g: Dictionary in groups:
+		var items: Array = g["items"]
+		var best: Dictionary = items[0]
+		var link: Dictionary = best["link"]
+		var title: String = str(link["title"]) if not str(link["title"]).is_empty() else UrlUtil.domain(str(link["url"]))
+		var l: Label = Label.new()
+		l.text = "%s 최저 %s · %s" % [g["label"], PriceUtil.format_won(float(best["value"])), title]
+		if items.size() < 2:
+			l.text += " (비교할 상품이 더 필요해요)"
+		l.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+		l.max_lines_visible = 2
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.custom_minimum_size = Vector2(100, 0)
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		v.add_child(l)
+	var wrap: MarginContainer = _margin()
+	wrap.add_theme_constant_override("margin_bottom", 12)
+	wrap.add_child(card)
+	return wrap
+
+
 func _build_detail() -> void:
 	var col: VBoxContainer = VBoxContainer.new()
 	col.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -159,6 +204,9 @@ func _build_detail() -> void:
 		row.add_child(mb)
 	top.add_child(row)
 	col.add_child(top)
+	var summary: Control = _price_summary()
+	if summary != null:
+		col.add_child(summary)
 	var list: LinkList = LinkList.new()
 	list.empty_text = "이 폴더에는 링크가 없어요"
 	list.link_tapped.connect(Dlg.open_link)

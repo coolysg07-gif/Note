@@ -130,6 +130,30 @@ func _make_item(link: Dictionary) -> Pressable:
 		tl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		tl.custom_minimum_size = Vector2(100, 0)
 		col.add_child(tl)
+	var up: Dictionary = PriceUtil.unit_price(link)
+	if up["ok"]:
+		var prow: HBoxContainer = HBoxContainer.new()
+		prow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		prow.add_theme_constant_override("separation", 12)
+		var ptxt: String = PriceUtil.format_won(float(int(link["price"])))
+		if not str(link["amount_text"]).is_empty():
+			ptxt += " · %s" % str(link["amount_text"])
+		ptxt += " · %s %s" % [up["label"], PriceUtil.format_won(float(up["value"]))]
+		var pl: Label = UiKit.muted_label(ptxt, 28)
+		pl.add_theme_color_override("font_color", UiKit.COLOR_TEXT)
+		pl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		pl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pl.custom_minimum_size = Vector2(100, 0)
+		prow.add_child(pl)
+		if Store.cheapest_ids().has(str(link["id"])):
+			var badge: PanelContainer = PanelContainer.new()
+			badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			badge.add_theme_stylebox_override("panel", UiKit.box(Color("#DCFCE7"), 12))
+			var bl: Label = UiKit.muted_label(" 최저가 ", 26)
+			bl.add_theme_color_override("font_color", Color("#166534"))
+			badge.add_child(bl)
+			prow.add_child(badge)
+		col.add_child(prow)
 	if not str(link["memo"]).is_empty():
 		var ml: Label = UiKit.muted_label(str(link["memo"]))
 		ml.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
