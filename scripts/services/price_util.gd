@@ -40,6 +40,35 @@ static func parse_amount(text: String) -> Dictionary:
 	return {"ok": true, "group": group, "qty": qty}
 
 
+## 상품명 같은 긴 글에서 용량/수량을 찾아 parse_amount가 읽는 형태로 돌려준다. 없으면 빈 문자열.
+## 예: "초콜릿 믹스 195g" → "195g", "닭가슴살 100g 30팩" → "100g x 30", "물티슈 70매" → "70매"
+static func find_amount(text: String) -> String:
+	var t: String = text.to_lower()
+	var comma: RegEx = RegEx.new()
+	comma.compile("(\\d),(\\d{3})")
+	t = comma.sub(t, "$1$2", true)
+	var counts: String = "개입|개|입|팩|봉|병|캔|ea"
+	var wv: RegEx = RegEx.new()
+	wv.compile("(?<![0-9.a-z])([0-9]*\\.?[0-9]+)\\s*(kg|ml|g|l|리터)(?![a-z가-힣])(?:\\s*(?:[x×*]\\s*([0-9]+)\\s*(?:%s)?|,?\\s*([0-9]+)\\s*(?:%s)(?![가-힣])))?" % [counts, counts])
+	var m: RegExMatch = wv.search(t)
+	if m != null:
+		var unit: String = m.get_string(2)
+		var out: String = m.get_string(1) + ("L" if unit == "l" else unit)
+		var mult: String = m.get_string(3) if m.get_string(3) != "" else m.get_string(4)
+		if mult != "" and mult.to_int() > 1:
+			out += " x " + mult
+		return out if parse_amount(out)["ok"] else ""
+	var cnt: RegEx = RegEx.new()
+	cnt.compile("(?<![0-9.a-z])([0-9]+)\\s*(개입|개|입|매|롤|팩|봉|병|캔)(?![가-힣])(?:\\s*[x×*]\\s*([0-9]+)\\s*(?:%s)?)?" % counts)
+	m = cnt.search(t)
+	if m != null:
+		var out2: String = m.get_string(1) + m.get_string(2)
+		if m.get_string(3) != "" and m.get_string(3).to_int() > 1:
+			out2 += " x " + m.get_string(3)
+		return out2 if parse_amount(out2)["ok"] else ""
+	return ""
+
+
 ## 링크 하나의 환산가. 반환: {ok, group, value, label}. 가격이 없으면 ok=false.
 static func unit_price(link: Dictionary) -> Dictionary:
 	var price: int = int(link.get("price", 0))

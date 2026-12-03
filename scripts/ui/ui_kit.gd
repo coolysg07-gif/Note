@@ -25,6 +25,18 @@ static func icon(name: String) -> Texture2D:
 	return load("%sicons/%s.png" % [ICON_DIR, name]) as Texture2D
 
 
+## 접기/펼치기 화살표. 펼친 상태는 오른쪽 화살표를 아래로 돌려서 만든다.
+static func chevron(open: bool) -> Texture2D:
+	if not open:
+		return icon("chevron_right")
+	if not _tex_cache.has("chevron_down"):
+		var img: Image = icon("chevron_right").get_image()
+		img.decompress()
+		img.rotate_90(CLOCKWISE)
+		_tex_cache["chevron_down"] = ImageTexture.create_from_image(img)
+	return _tex_cache["chevron_down"]
+
+
 static func tab_icon(name: String, active: bool) -> Texture2D:
 	return load("%stab_icons/tab_%s_%s.png" % [ICON_DIR, name, "on" if active else "off"]) as Texture2D
 
@@ -84,6 +96,40 @@ static func muted_label(text: String, size: int = 28) -> Label:
 	l.add_theme_color_override("font_color", COLOR_MUTED)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return l
+
+
+## 둥근 태그 칩. cb가 있으면 누를 수 있는 버튼, 없으면 보기만 하는 라벨.
+static func tag_chip(text: String, cb: Callable = Callable(), size: int = 26) -> Control:
+	var normal: StyleBoxFlat = box(COLOR_SOFT, 40)
+	normal.content_margin_left = 18
+	normal.content_margin_right = 18
+	normal.content_margin_top = 6
+	normal.content_margin_bottom = 6
+	if cb.is_valid():
+		var b: Button = Button.new()
+		b.text = text
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", size)
+		b.custom_minimum_size = Vector2(0, 88)  # 손가락으로 누르기 쉬운 높이
+		var pressed: StyleBoxFlat = normal.duplicate()
+		pressed.bg_color = Color("#C7D2FE")
+		for st: String in ["normal", "hover", "focus"]:
+			b.add_theme_stylebox_override(st, normal)
+		b.add_theme_stylebox_override("pressed", pressed)
+		for c: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			b.add_theme_color_override(c, COLOR_ACCENT)
+		b.pressed.connect(cb)
+		return b
+	var p: PanelContainer = PanelContainer.new()
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_theme_stylebox_override("panel", normal)
+	var l: Label = Label.new()
+	l.text = text
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", COLOR_ACCENT)
+	p.add_child(l)
+	return p
 
 
 static func fab(cb: Callable) -> Button:

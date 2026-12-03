@@ -21,7 +21,13 @@ func _ready() -> void:
 
 	col.add_child(UiKit.muted_label("백업", 32))
 	col.add_child(UiKit.icon_button("백업 파일로 내보내기", "export", _export))
-	col.add_child(UiKit.icon_button("백업 파일 불러오기", "import", _import))
+	col.add_child(UiKit.icon_button("불러오기", "import", func() -> void:
+		Dlg.actions("무엇을 불러올까요?", [
+			{"text": "공유받은 폴더 불러오기 (코드)", "icon": "folder", "call": func() -> void: Dlg.import_folder()},
+			{"text": "백업 파일 불러오기", "icon": "import", "call": _import},
+		])))
+	col.add_child(UiKit.muted_label("정리", 32))
+	col.add_child(UiKit.icon_button("표시 관리 (❤️ 찜, ✅ 구매함 …)", "tag", Dlg.mark_manager))
 	col.add_child(UiKit.muted_label("언어", 32))
 	col.add_child(UiKit.button("한국어"))
 	col.add_child(UiKit.muted_label("앱 정보", 32))

@@ -39,6 +39,13 @@ func _init() -> void:
 	_check((gs[0]["items"][0]["link"] as Dictionary)["id"] == "3", "100g당 최저는 1kg 상품")
 	_check(PriceUtil.format_won(12900) == "12,900원" and PriceUtil.format_won(2580.4) == "2,580원", "원 표시")
 
+	_check(UrlUtil.is_shop("https://www.coupang.com/vp/products/123"), "쿠팡은 상점")
+	_check(UrlUtil.is_shop("https://m.smartstore.naver.com/abc/products/1"), "스마트스토어 하위 도메인")
+	_check(UrlUtil.is_shop("https://myshop.co.kr/product/detail.html?product_no=12"), "자체몰 상품 경로")
+	_check(not UrlUtil.is_shop("https://www.youtube.com/watch?v=abc"), "유튜브는 상점 아님")
+	_check(not UrlUtil.is_shop("https://blog.naver.com/someone/123"), "블로그는 상점 아님")
+	_check(not UrlUtil.is_shop("https://notcoupang.com/"), "비슷한 이름 도메인은 아님")
+
 	# 저장소: 가격 유지 + 최저가 표시
 	var s: Storage = Storage.new()
 	s.data_path = "user://test_price.json"

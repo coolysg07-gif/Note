@@ -1,8 +1,8 @@
 extends Control
-## 앱 뼈대: 하단 탭 4개(홈, 폴더, 검색, 내 정보)와 클립보드 URL 제안.
+## 앱 뼈대: 하단 탭 3개(폴더, 검색, 내 정보)와 클립보드 URL 제안.
 
-const TAB_NAMES: Array[String] = ["홈", "폴더", "검색", "내 정보"]
-const TAB_ICONS: Array[String] = ["home", "folder", "search", "user"]
+const TAB_NAMES: Array[String] = ["폴더", "검색", "내 정보"]
+const TAB_ICONS: Array[String] = ["folder", "search", "user"]
 
 var _pages: Array[Control] = []
 var _buttons: Array[Button] = []
@@ -42,7 +42,7 @@ func _ready() -> void:
 	bar.add_theme_constant_override("separation", 0)
 	bar_bg.add_child(bar)
 
-	var page_nodes: Array[Control] = [HomePage.new(), FoldersPage.new(), SearchPage.new(), ProfilePage.new()]
+	var page_nodes: Array[Control] = [FoldersPage.new(), SearchPage.new(), ProfilePage.new()]
 	for i: int in TAB_NAMES.size():
 		_page_holder.add_child(page_nodes[i])
 		_pages.append(page_nodes[i])
@@ -65,6 +65,7 @@ func _ready() -> void:
 	_select(0)
 	_setup_share_target()
 	_offer_clipboard.call_deferred()
+	Dlg.fill_missing_thumbnails.call_deferred()
 
 
 ## 다른 앱의 공유 버튼 목록에 이 앱이 나타나게 하고, 받은 링크를 저장 창으로 연결한다. (안드로이드)
@@ -75,10 +76,19 @@ func _setup_share_target() -> void:
 	add_child(share)
 	share.share_received.connect(_on_share_received)
 	share.set_share_target(true)
+	Dlg.share_node = share   # 폴더 공유 때 공유 창을 띄우는 데 쓴다
 
 
 func _on_share_received(data: ReceivedSharedData) -> void:
-	var url: String = UrlUtil.extract(data.get_text()) if data.has_text() else ""
+	var text: String = data.get_text() if data.has_text() else ""
+	# 카톡에서 폴더 공유 메시지를 이 앱으로 보낸 경우
+	var code: String = ShareCode.find(text)
+	if not code.is_empty():
+		_last_offered = code
+		_select(0)
+		Dlg.import_folder(code)
+		return
+	var url: String = UrlUtil.extract(text)
 	if url.is_empty() or not UrlUtil.is_valid(url):
 		Dlg.toast("공유받은 내용에 링크가 없어요")
 		return
@@ -86,9 +96,9 @@ func _on_share_received(data: ReceivedSharedData) -> void:
 	_select(0)
 	var dup: Dictionary = Store.find_link_by_url(url)
 	if not dup.is_empty():
-		Dlg.toast("이미 저장된 링크예요 (%s)" % Store.folder_name(str(dup["folder_id"])))
+		Dlg.toast("이미 저장된 링크예요 (%s)" % Store.folder_label(str(dup["folder_id"])))
 		return
-	Dlg.link_editor({}, url)
+	Dlg.link_editor({}, url, "", text)
 
 
 func _notification(what: int) -> void:
@@ -113,7 +123,16 @@ func _select(index: int) -> void:
 func _offer_clipboard() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	var url: String = UrlUtil.extract(DisplayServer.clipboard_get())
+	var clip: String = DisplayServer.clipboard_get()
+	# 폴더 공유 코드가 있으면 불러오기를 제안한다(내가 방금 공유한 코드는 빼고).
+	var code: String = ShareCode.find(clip)
+	if not code.is_empty():
+		if code == _last_offered or code == Dlg.last_shared_code:
+			return
+		_last_offered = code
+		Dlg.confirm("클립보드에 공유받은 폴더 코드가 있어요.\n폴더로 추가할까요?", func() -> void: Dlg.import_folder(code), "불러오기")
+		return
+	var url: String = UrlUtil.extract(clip)
 	if url.is_empty() or not UrlUtil.is_valid(url) or url == _last_offered:
 		return
 	if not Store.find_link_by_url(url).is_empty():

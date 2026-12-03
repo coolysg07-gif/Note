@@ -44,6 +44,36 @@ static func domain(url: String) -> String:
 	return s
 
 
+## 쇼핑몰 도메인. 뒤쪽이 일치하면(하위 도메인 포함) 상점으로 본다.
+const SHOP_DOMAINS: Array[String] = [
+	"coupang.com", "smartstore.naver.com", "brand.naver.com", "shopping.naver.com",
+	"11st.co.kr", "gmarket.co.kr", "auction.co.kr", "ssg.com", "lotteon.com",
+	"kurly.com", "musinsa.com", "oliveyoung.co.kr", "29cm.co.kr", "wemakeprice.com",
+	"tmon.co.kr", "interpark.com", "hmall.com", "gsshop.com", "cjonstyle.com",
+	"emart.com", "homeplus.co.kr", "danawa.com", "enuri.com", "ably.co.kr", "zigzag.kr",
+	"idus.com", "yes24.com", "aladin.co.kr", "kyobobook.co.kr", "ohou.se",
+	"amazon.com", "amazon.co.jp", "aliexpress.com", "temu.com", "ebay.com", "iherb.com",
+	"rakuten.co.jp", "taobao.com",
+]
+## 상품 상세 페이지에 흔한 경로. 자체 쇼핑몰(카페24 등)도 잡기 위해 쓴다.
+const SHOP_PATHS: Array[String] = ["/product/", "/products/", "/goods/", "/item/", "/items/", "/shop/", "/dp/"]
+
+
+## 상점(상품) 페이지로 보이는 주소인지 추측한다.
+static func is_shop(url: String) -> bool:
+	var d: String = domain(url)
+	if d.is_empty():
+		return false
+	for s: String in SHOP_DOMAINS:
+		if d == s or d.ends_with("." + s):
+			return true
+	var path: String = url.substr(origin(url).length()).to_lower()
+	for p: String in SHOP_PATHS:
+		if path.contains(p):
+			return true
+	return path.contains("goodsno=") or path.contains("product_no=")
+
+
 static func origin(url: String) -> String:
 	var idx: int = url.find("://")
 	if idx < 0:

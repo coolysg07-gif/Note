@@ -4,12 +4,19 @@ extends ScrollContainer
 
 signal link_tapped(link: Dictionary)
 signal link_long_pressed(link: Dictionary)
+signal selection_changed
 
 const MAX_SHOWN: int = 200
+## 오른쪽으로 밀 때 켜고 끄는 표시. "like"로 바꾸면 찜.
+const SWIPE_RIGHT_MARK: String = "bought"
 
 var empty_text: String = "저장한 링크가 없어요"
 var show_folder: bool = false
+## 선택 모드: 누르면 선택/해제. selected는 id → true.
+var selecting: bool = false
+var selected: Dictionary = {}
 var _box: VBoxContainer
+var _links: Array[Dictionary] = []
 
 
 func _init() -> void:
@@ -27,7 +34,42 @@ func _init() -> void:
 	margin.add_child(_box)
 
 
+func start_selecting(first_id: String = "") -> void:
+	selecting = true
+	selected.clear()
+	if not first_id.is_empty():
+		selected[first_id] = true
+	set_links(_links)
+	selection_changed.emit()
+
+
+func stop_selecting() -> void:
+	selecting = false
+	selected.clear()
+	set_links(_links)
+	selection_changed.emit()
+
+
+func select_all() -> void:
+	var all_on: bool = selected.size() == _links.size()
+	selected.clear()
+	if not all_on:
+		for l: Dictionary in _links:
+			selected[str(l["id"])] = true
+	set_links(_links)
+	selection_changed.emit()
+
+
+func selected_ids() -> Array:
+	return selected.keys()
+
+
 func set_links(links: Array[Dictionary]) -> void:
+	_links = links
+	# 사라진 링크는 선택에서도 뺀다
+	for id: Variant in selected.keys():
+		if Store.get_link(str(id)).is_empty():
+			selected.erase(id)
 	for c: Node in _box.get_children():
 		_box.remove_child(c)
 		c.queue_free()
@@ -55,9 +97,39 @@ func set_links(links: Array[Dictionary]) -> void:
 
 func _make_item(link: Dictionary) -> Pressable:
 	var item: Pressable = Pressable.new()
-	item.add_theme_stylebox_override("panel", UiKit.card())
-	item.tapped.connect(func() -> void: link_tapped.emit(link))
-	item.long_pressed.connect(func() -> void: link_long_pressed.emit(link))
+	var id: String = str(link["id"])
+	var is_sel: bool = selecting and selected.has(id)
+	var style: StyleBoxFlat = UiKit.card()
+	if is_sel:
+		style.bg_color = UiKit.COLOR_SOFT
+		style.border_color = UiKit.COLOR_ACCENT
+		style.set_border_width_all(4)
+	item.add_theme_stylebox_override("panel", style)
+	if selecting:
+		var toggle_sel: Callable = func() -> void:
+			if selected.has(id):
+				selected.erase(id)
+			else:
+				selected[id] = true
+			set_links(_links)
+			selection_changed.emit()
+		item.tapped.connect(toggle_sel)
+		item.long_pressed.connect(toggle_sel)
+	else:
+		item.tapped.connect(func() -> void: link_tapped.emit(link))
+		item.long_pressed.connect(func() -> void: link_long_pressed.emit(link))
+		# 구매함 표시를 지웠으면 첫 번째 표시를 쓰고, 표시가 하나도 없으면 오른쪽 밀기는 끈다.
+		var mi: Dictionary = Store.mark_info(SWIPE_RIGHT_MARK)
+		if mi.is_empty() and not Store.marks.is_empty():
+			mi = Store.marks[0]
+		item.swipe_left_text = "🗑 삭제"
+		item.swipe_right_text = "" if mi.is_empty() else "%s %s" % [mi["emoji"], mi["name"]]
+		item.swiped.connect(func(dir: int) -> void:
+			if dir < 0:
+				Dlg.delete_with_undo(link)
+			elif not mi.is_empty():
+				var on: bool = Store.toggle_mark(id, str(mi["key"]))
+				Dlg.toast("%s %s %s" % [mi["emoji"], mi["name"], "표시했어요" if on else "표시를 뺐어요"]))
 
 	var margin: MarginContainer = MarginContainer.new()
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -73,32 +145,17 @@ func _make_item(link: Dictionary) -> Pressable:
 	var url: String = str(link["url"])
 	var domain: String = UrlUtil.domain(url)
 
-	var thumb: TextureRect = TextureRect.new()
-	thumb.custom_minimum_size = Vector2(168, 168)
-	thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	thumb.clip_contents = true
+	# 썸네일(상품 사진, 유튜브 화면 등)이 있을 때만 왼쪽에 보여 준다. 없으면 글자가 카드 폭을 다 쓴다.
 	var tex: Texture2D = UiKit.thumb_texture(str(link["thumbnail_path"]))
 	if tex != null:
+		var thumb: TextureRect = TextureRect.new()
+		thumb.custom_minimum_size = Vector2(168, 168)
+		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		thumb.clip_contents = true
 		thumb.texture = tex
 		row.add_child(thumb)
-	else:
-		var ph: PanelContainer = PanelContainer.new()
-		ph.custom_minimum_size = Vector2(168, 168)
-		ph.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		ph.add_theme_stylebox_override("panel", UiKit.box(UiKit.COLOR_SOFT, 20))
-		var glyph: TextureRect = TextureRect.new()
-		glyph.texture = UiKit.icon("link")
-		glyph.modulate = UiKit.COLOR_ACCENT
-		glyph.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		glyph.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		glyph.custom_minimum_size = Vector2(72, 72)
-		glyph.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		glyph.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		ph.add_child(glyph)
-		row.add_child(ph)
 
 	var col: VBoxContainer = VBoxContainer.new()
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -108,6 +165,11 @@ func _make_item(link: Dictionary) -> Pressable:
 
 	var title: Label = Label.new()
 	title.text = str(link["title"]) if not str(link["title"]).is_empty() else domain
+	var marks: String = Store.marks_text(link)
+	if not marks.is_empty():
+		title.text = marks + " " + title.text
+	if is_sel:
+		title.text = "☑ " + title.text
 	title.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	title.max_lines_visible = 2
 	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -118,18 +180,25 @@ func _make_item(link: Dictionary) -> Pressable:
 	var site: String = str(link["site_name"]) if not str(link["site_name"]).is_empty() else domain
 	var meta: String = "%s · %s" % [site, UiKit.format_date(int(link["created_at"]))]
 	if show_folder and not str(link["folder_id"]).is_empty():
-		meta += " · " + Store.folder_name(str(link["folder_id"]))
-	col.add_child(UiKit.muted_label(meta))
+		meta += " · " + Store.folder_label(str(link["folder_id"]))
+	var meta_l: Label = UiKit.muted_label(meta)
+	meta_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	meta_l.custom_minimum_size = Vector2(100, 0)
+	col.add_child(meta_l)
 
-	var tags: PackedStringArray = PackedStringArray()
-	for t: Variant in link["tags"]:
-		tags.append("#" + str(t))
-	if not tags.is_empty():
-		var tl: Label = UiKit.muted_label(" ".join(tags))
-		tl.add_theme_color_override("font_color", UiKit.COLOR_ACCENT)
-		tl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		tl.custom_minimum_size = Vector2(100, 0)
-		col.add_child(tl)
+	if not (link["tags"] as Array).is_empty():
+		var chips: HFlowContainer = HFlowContainer.new()
+		chips.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		chips.add_theme_constant_override("h_separation", 8)
+		chips.add_theme_constant_override("v_separation", 8)
+		var shown_tags: int = 0
+		for t: Variant in link["tags"]:
+			if shown_tags >= 5:
+				chips.add_child(UiKit.tag_chip("+%d" % ((link["tags"] as Array).size() - shown_tags)))
+				break
+			chips.add_child(UiKit.tag_chip("#" + str(t)))
+			shown_tags += 1
+		col.add_child(chips)
 	var up: Dictionary = PriceUtil.unit_price(link)
 	if up["ok"]:
 		var prow: HBoxContainer = HBoxContainer.new()
