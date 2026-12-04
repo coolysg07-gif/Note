@@ -1,13 +1,12 @@
 class_name FoldersPage
 extends Control
-## 첫 탭: 폴더 목록 → 폴더 상세(링크 목록). 맨 위 "전체 링크"는 모든 링크를 최신순으로 보여 준다.
-
-const ALL: String = "*all*"   # 전체 링크를 뜻하는 가짜 폴더 id
+## 첫 탭: 폴더 목록 → 폴더 상세. 폴더 안은 🔗 링크 / 🖼 사진 두 칸으로 나눠 보여 준다.
 
 var _content: Control
 var _detail: bool = false
 var _detail_id: String = ""
 var _mark_filter: String = ""   # 폴더 안 표시 필터(다른 폴더로 가면 초기화)
+var _tab: String = "links"      # 폴더 안에서 보고 있는 칸: links / photos
 ## 다시 그려도 같은 화면이면 스크롤 위치를 유지한다(썸네일이 채워지거나 표시를 바꿀 때 맨 위로 튀지 않게).
 var _scroll: ScrollContainer
 var _scroll_key: String = ""
@@ -23,7 +22,7 @@ func _ready() -> void:
 
 
 func _view_key() -> String:
-	return "%s|%s|%s" % [_detail, _detail_id, _mark_filter]
+	return "%s|%s|%s|%s" % [_detail, _detail_id, _mark_filter, _tab]
 
 
 func _refresh() -> void:
@@ -34,7 +33,7 @@ func _refresh() -> void:
 	for c: Node in _content.get_children():
 		_content.remove_child(c)
 		c.queue_free()
-	if _detail and (_detail_id.is_empty() or _detail_id == ALL or not Store.get_folder(_detail_id).is_empty()):
+	if _detail and (_detail_id.is_empty() or not Store.get_folder(_detail_id).is_empty()):
 		_build_detail()
 	else:
 		_detail = false
@@ -83,7 +82,6 @@ func _build_list() -> void:
 	box.add_theme_constant_override("separation", 16)
 	m.add_child(box)
 
-	box.add_child(_folder_row(ALL, "전체 링크", "📋"))
 	box.add_child(_folder_row("", "미분류"))
 	for f: Dictionary in Store.sorted_folders():
 		box.add_child(_folder_row(str(f["id"]), str(f["name"]), str(f.get("emoji", ""))))
@@ -138,7 +136,8 @@ func _folder_row(id: String, folder_name: String, emoji: String = "") -> Pressab
 	name_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(name_l)
-	var cnt: Label = UiKit.muted_label("%d개" % (Store.links.size() if id == ALL else Store.link_count(id)), 32)
+	var np: int = Store.photos_in_folder(id).size()
+	var cnt: Label = UiKit.muted_label("%d개%s" % [Store.link_count(id), (" · 사진 %d" % np) if np > 0 else ""], 32)
 	cnt.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(cnt)
 	var chev: TextureRect = TextureRect.new()
@@ -154,8 +153,9 @@ func _folder_row(id: String, folder_name: String, emoji: String = "") -> Pressab
 		_detail = true
 		_detail_id = id
 		_mark_filter = ""
+		_tab = "links"
 		_refresh())
-	if not id.is_empty() and id != ALL:
+	if not id.is_empty():
 		item.long_pressed.connect(func() -> void: _folder_menu(id))
 	return item
 
@@ -166,7 +166,7 @@ func _folder_menu(id: String) -> void:
 		{"text": "이름 · 이모지 바꾸기", "icon": "edit", "call": func() -> void: Dlg.folder_editor(id)},
 		{"text": "폴더 공유하기 (코드 복사)", "icon": "export", "call": func() -> void: Dlg.share_folder(id)},
 		{"text": "삭제", "icon": "trash", "call": func() -> void:
-			Dlg.confirm("'%s' 폴더를 삭제할까요?\n안에 있는 링크 %d개는 지워지지 않고 '미분류'로 옮겨져요." % [fname, Store.link_count(id)],
+			Dlg.confirm("'%s' 폴더를 삭제할까요?\n안에 있는 링크 %d개는 지워지지 않아요(다른 폴더에도 담긴 링크는 그대로, 아니면 '미분류'로). 사진은 '미분류'로 옮겨져요." % [fname, Store.link_count(id)],
 				func() -> void:
 					Store.delete_folder(id)
 					Dlg.toast("폴더를 삭제했어요"), "삭제")},
@@ -179,7 +179,7 @@ func _new_folder() -> void:
 
 ## 가격을 입력한 링크가 있으면 단위별 최저가를 한눈에 보여 준다. 누르면 전체 순위.
 func _price_summary() -> Control:
-	if _detail_id.is_empty() or _detail_id == ALL:
+	if _detail_id.is_empty():
 		return null
 	var groups: Array = PriceUtil.groups(Store.links_in_folder(_detail_id))
 	if groups.is_empty():
@@ -233,23 +233,33 @@ func _build_detail() -> void:
 		_refresh())
 	back.custom_minimum_size = Vector2(200, UiKit.MIN_TOUCH)
 	row.add_child(back)
-	var all: bool = _detail_id == ALL
-	var head: Label = UiKit.header("📋 전체 링크" if all else Store.folder_label(_detail_id))
+	var head: Label = UiKit.header(Store.folder_label(_detail_id))
 	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	head.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	row.add_child(head)
-	if not _detail_id.is_empty() and not all:
+	if not _detail_id.is_empty():
 		var mb: Button = UiKit.icon_button("관리", "more", func() -> void: _folder_menu(_detail_id))
 		mb.custom_minimum_size = Vector2(200, UiKit.MIN_TOUCH)
 		row.add_child(mb)
 	top.add_child(row)
 	col.add_child(top)
+	var in_folder: Array[Dictionary] = Store.links_in_folder(_detail_id)
+	var photos: Array[Dictionary] = Store.photos_in_folder(_detail_id)
+	col.add_child(_segment(in_folder.size(), photos.size()))
+	var fab: Button = UiKit.fab(func() -> void:
+		Dlg.add_menu(_detail_id, func() -> void:
+			_tab = "photos"
+			_refresh()))
+	if _tab == "photos":
+		_build_photos(col, photos)
+		_content.add_child(fab)
+		return
 	var summary: Control = _price_summary()
 	if summary != null:
 		col.add_child(summary)
-	var in_folder: Array[Dictionary] = Store.links if all else Store.links_in_folder(_detail_id)
 	var filter: MarkFilter = MarkFilter.new()
+	filter.folder_id = _detail_id
 	filter.current = _mark_filter
 	var shown: Array[Dictionary] = filter.apply(in_folder)
 	_mark_filter = filter.current
@@ -262,15 +272,104 @@ func _build_detail() -> void:
 	fm.add_child(filter)
 	col.add_child(fm)
 	var list: LinkList = LinkList.new()
-	list.show_folder = all
+	list.has_context = true
+	list.context_folder = _detail_id
 	var mi: Dictionary = Store.mark_info(_mark_filter)
-	var empty: String = "저장한 링크가 없어요" if all else "이 폴더에는 링크가 없어요"
-	list.empty_text = empty if mi.is_empty() else "%s %s 표시한 링크가 없어요" % [mi["emoji"], mi["name"]]
+	list.empty_text = "이 폴더에는 링크가 없어요" if mi.is_empty() else "%s %s 표시한 링크가 없어요" % [mi["emoji"], mi["name"]]
 	list.link_tapped.connect(Dlg.open_link)
 	list.link_long_pressed.connect(func(l: Dictionary) -> void: Dlg.link_menu(l, list))
 	list.set_links(shown)
 	col.add_child(list)
 	_scroll = list
-	var fab: Button = UiKit.fab(func() -> void: Dlg.link_editor({}, "", "" if all else _detail_id))
 	_content.add_child(fab)
 	SelectionBar.attach(_content, list, fab)
+
+
+## [🔗 링크 3] [🖼 사진 5] 두 칸 전환.
+func _segment(n_links: int, n_photos: int) -> Control:
+	var m: MarginContainer = _margin()
+	m.add_theme_constant_override("margin_bottom", 12)
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	m.add_child(row)
+	for pair: Array in [["links", "🔗 링크 %d" % n_links], ["photos", "🖼 사진 %d" % n_photos]]:
+		var key: String = pair[0]
+		var active: bool = _tab == key
+		var b: Button = Button.new()
+		b.text = pair[1]
+		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 100)
+		b.add_theme_font_size_override("font_size", 32)
+		var sb: StyleBoxFlat = UiKit.box(UiKit.COLOR_ACCENT if active else Color("#F3F4F6"), 50)
+		for st: String in ["normal", "hover", "pressed", "focus"]:
+			b.add_theme_stylebox_override(st, sb)
+		for c: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			b.add_theme_color_override(c, Color.WHITE if active else UiKit.COLOR_TEXT)
+		b.pressed.connect(func() -> void:
+			_tab = key
+			_refresh())
+		row.add_child(b)
+	return m
+
+
+## 사진 격자(한 줄 3칸 또는 5칸). 누르면 크게 보기, 길게 누르면 삭제.
+func _build_photos(col: VBoxContainer, photos: Array[Dictionary]) -> void:
+	var cols: int = Store.photo_columns()
+	var bar: MarginContainer = _margin()
+	bar.add_theme_constant_override("margin_bottom", 8)
+	var br: HBoxContainer = HBoxContainer.new()
+	var info: Label = UiKit.muted_label("누르면 크게 보기 · 길게 누르면 삭제", 26)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	br.add_child(info)
+	var cb: Button = UiKit.button("한 줄 %d칸 → %d칸" % [cols, 8 - cols], func() -> void:
+		Store.set_photo_columns(8 - cols))
+	cb.custom_minimum_size = Vector2(300, 90)
+	cb.add_theme_font_size_override("font_size", 26)
+	br.add_child(cb)
+	bar.add_child(br)
+	col.add_child(bar)
+	var scroll: ScrollContainer = ScrollContainer.new()
+	_scroll = scroll
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	col.add_child(scroll)
+	var m: MarginContainer = _margin()
+	m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	m.add_theme_constant_override("margin_bottom", 240)
+	scroll.add_child(m)
+	if photos.is_empty():
+		var l: Label = UiKit.muted_label("사진이 없어요.\n+ 버튼 → '사진 추가'로 사진첩에서 넣어 보세요.", 32)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.custom_minimum_size = Vector2(0, 300)
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		m.add_child(l)
+		return
+	var grid: GridContainer = GridContainer.new()
+	grid.columns = cols
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	m.add_child(grid)
+	# 화면 폭에 맞춰 정사각형 칸 크기를 정한다.
+	var width: float = maxf(size.x, get_viewport_rect().size.x) - 64.0
+	var cell: float = floorf((width - 8.0 * (cols - 1)) / cols)
+	for i: int in photos.size():
+		var p: Dictionary = photos[i]
+		var item: Pressable = Pressable.new()
+		item.custom_minimum_size = Vector2(cell, cell)
+		item.add_theme_stylebox_override("panel", UiKit.box(Color("#E5E7EB"), 8))
+		item.swipe_left_text = ""
+		item.swipe_right_text = ""
+		var t: TextureRect = TextureRect.new()
+		t.texture = UiKit.thumb_texture(str(p["thumb"]))
+		t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		t.clip_contents = true
+		t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		item.add_child(t)
+		var idx: int = i
+		item.tapped.connect(func() -> void: Dlg.photo_viewer(photos, idx))
+		item.long_pressed.connect(func() -> void: Dlg.photo_menu(photos, idx))
+		grid.add_child(item)

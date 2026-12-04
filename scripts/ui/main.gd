@@ -96,7 +96,7 @@ func _on_share_received(data: ReceivedSharedData) -> void:
 	_select(0)
 	var dup: Dictionary = Store.find_link_by_url(url)
 	if not dup.is_empty():
-		Dlg.toast("이미 저장된 링크예요 (%s)" % Store.folder_label(str(dup["folder_id"])))
+		Dlg.toast("이미 저장된 링크예요 (%s)" % Store.link_folders_label(dup))
 		return
 	Dlg.link_editor({}, url, "", text)
 

@@ -1,6 +1,6 @@
 class_name SelectionBar
 extends PanelContainer
-## 링크 여러 개를 골랐을 때 화면 아래에 뜨는 막대: 전체 선택, 이동, 삭제, 취소.
+## 링크 여러 개를 골랐을 때 화면 아래에 뜨는 막대: 전체 선택, 폴더 변경, 삭제, 취소.
 ## 쓰는 법: SelectionBar.attach(page, list, fab)
 
 var _list: LinkList
@@ -35,7 +35,7 @@ func _ready() -> void:
 	_count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(_count)
-	for pair: Array in [["전체", _all], ["이동", _move], ["삭제", _delete], ["취소", _cancel]]:
+	for pair: Array in [["전체", _all], ["폴더", _move], ["삭제", _delete], ["취소", _cancel]]:
 		var b: Button = UiKit.button(pair[0], pair[1])
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(150, UiKit.MIN_TOUCH)
@@ -62,7 +62,7 @@ func _move() -> void:
 	if ids.is_empty():
 		Dlg.toast("먼저 링크를 골라 주세요")
 		return
-	Dlg.pick_folder_many(ids, _list.stop_selecting)
+	Dlg.pick_folders_many(ids, _list.stop_selecting)
 
 
 func _delete() -> void:

@@ -5,6 +5,7 @@ extends Control
 const BACKUP_DIR: String = "user://backup"
 
 var _stats: Label
+var _swipe_now: Label
 
 
 func _ready() -> void:
@@ -27,7 +28,12 @@ func _ready() -> void:
 			{"text": "백업 파일 불러오기", "icon": "import", "call": _import},
 		])))
 	col.add_child(UiKit.muted_label("정리", 32))
-	col.add_child(UiKit.icon_button("표시 관리 (❤️ 찜, ✅ 구매함 …)", "tag", Dlg.mark_manager))
+	col.add_child(UiKit.icon_button("오른쪽으로 밀 때 (표시 바꾸기)", "tag", Dlg.swipe_settings))
+	_swipe_now = UiKit.muted_label("", 28)
+	col.add_child(_swipe_now)
+	var mnote: Label = UiKit.muted_label("표시(❤️ 찜, ✅ 구매함 …)는 폴더마다 따로예요. 폴더 안의 ✏️ 편집에서 바꿔요.", 26)
+	mnote.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(mnote)
 	col.add_child(UiKit.muted_label("언어", 32))
 	col.add_child(UiKit.button("한국어"))
 	col.add_child(UiKit.muted_label("앱 정보", 32))
@@ -45,7 +51,9 @@ func _ready() -> void:
 
 
 func _refresh() -> void:
-	_stats.text = "링크 %d개 · 폴더 %d개" % [Store.links.size(), Store.folders.size()]
+	_stats.text = "링크 %d개 · 폴더 %d개 · 사진 %d장" % [Store.links.size(), Store.folders.size(), Store.photos.size()]
+	var s: Dictionary = Store.swipe_setting()
+	_swipe_now.text = "지금: " + ("매번 고르기 (기본)" if s["mode"] == "ask" else "%s %s만" % [s["emoji"], s["name"]])
 
 
 func _export() -> void:
@@ -56,7 +64,7 @@ func _export() -> void:
 	if err != OK:
 		Dlg.info("내보내기 실패", "파일을 저장하지 못했어요. (%s)" % error_string(err))
 		return
-	Dlg.info("내보냈어요", "링크 %d개, 폴더 %d개를 저장했어요.\n\n%s" % [Store.links.size(), Store.folders.size(), ProjectSettings.globalize_path(path)])
+	Dlg.info("내보냈어요", "링크 %d개, 폴더 %d개를 저장했어요.\n사진은 기기 안에만 있어서 백업 파일에는 들어가지 않아요.\n\n%s" % [Store.links.size(), Store.folders.size(), ProjectSettings.globalize_path(path)])
 
 
 func _import() -> void:

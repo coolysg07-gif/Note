@@ -1,6 +1,7 @@
 class_name MarkFilter
 extends GridContainer
-## 표시별로 링크를 거르는 칩 묶음: [전체] [❤️ 찜 3] ... [✏️ 편집]. 한 줄에 5개, 넘치면 아래 줄로.
+## 폴더 안에서 표시별로 링크를 거르는 칩 묶음: [전체] [❤️ 찜 3] ... [✏️ 편집]. 한 줄에 5개, 넘치면 아래 줄로.
+## 표시는 폴더마다 따로다(folder_id의 표시만 보여 준다).
 ## refresh(링크들)로 개수를 다시 세고, 칩을 누르면 changed(key)를 알린다. key가 비면 전체.
 
 signal changed(key: String)
@@ -8,6 +9,7 @@ signal changed(key: String)
 const PER_ROW: int = 5
 
 var current: String = ""
+var folder_id: String = ""
 
 
 func _init() -> void:
@@ -18,7 +20,7 @@ func _init() -> void:
 
 ## 지금 고른 표시로 거른 목록.
 func apply(src: Array[Dictionary]) -> Array[Dictionary]:
-	if not current.is_empty() and Store.mark_info(current).is_empty():
+	if not current.is_empty() and not Store.mark_in_folder(folder_id, current):
 		current = ""   # 표시가 지워졌으면 전체로
 	return Storage.filter_by_mark(src, current)
 
@@ -28,11 +30,11 @@ func refresh(src: Array[Dictionary]) -> void:
 		remove_child(c)
 		c.queue_free()
 	_add_chip("전체", "", current.is_empty())
-	for m: Dictionary in Store.marks:
+	for m: Dictionary in Store.folder_marks(folder_id):
 		var n: int = Storage.filter_by_mark(src, str(m["key"])).size()
 		_add_chip("%s %s%s" % [m["emoji"], m["name"], (" %d" % n) if n > 0 else ""], str(m["key"]), current == m["key"])
 	var edit: Button = _chip("✏️ 편집", false)
-	edit.pressed.connect(Dlg.mark_manager)
+	edit.pressed.connect(func() -> void: Dlg.mark_manager(folder_id))
 	add_child(edit)
 
 

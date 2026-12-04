@@ -7,11 +7,13 @@ signal link_long_pressed(link: Dictionary)
 signal selection_changed
 
 const MAX_SHOWN: int = 200
-## 오른쪽으로 밀 때 켜고 끄는 표시. "like"로 바꾸면 찜.
-const SWIPE_RIGHT_MARK: String = "bought"
 
 var empty_text: String = "저장한 링크가 없어요"
 var show_folder: bool = false
+## 폴더 안의 목록이면 그 폴더(미분류는 ""). 표시와 오른쪽 밀기가 이 폴더 기준이 된다.
+var has_context: bool = false
+var context_folder: String = ""
+var _cheapest: Dictionary = {}
 ## 선택 모드: 누르면 선택/해제. selected는 id → true.
 var selecting: bool = false
 var selected: Dictionary = {}
@@ -85,6 +87,7 @@ func set_links(links: Array[Dictionary]) -> void:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_box.add_child(l)
 		return
+	_cheapest = Store.cheapest_ids(context_folder) if has_context else {}
 	var shown: int = 0
 	for link: Dictionary in links:
 		if shown >= MAX_SHOWN:
@@ -93,6 +96,14 @@ func set_links(links: Array[Dictionary]) -> void:
 			break
 		_box.add_child(_make_item(link))
 		shown += 1
+
+
+## 오른쪽 밀기 때 쓸 폴더: 폴더 안이면 그 폴더, 밖(검색)이면 링크가 담긴 첫 폴더(없으면 미분류).
+func _swipe_folder(link: Dictionary) -> String:
+	if has_context:
+		return context_folder
+	var ids: Array = Store.get_link(str(link["id"])).get("folder_ids", [])
+	return "" if ids.is_empty() else str(ids[0])
 
 
 func _make_item(link: Dictionary) -> Pressable:
@@ -118,18 +129,15 @@ func _make_item(link: Dictionary) -> Pressable:
 	else:
 		item.tapped.connect(func() -> void: link_tapped.emit(link))
 		item.long_pressed.connect(func() -> void: link_long_pressed.emit(link))
-		# 구매함 표시를 지웠으면 첫 번째 표시를 쓰고, 표시가 하나도 없으면 오른쪽 밀기는 끈다.
-		var mi: Dictionary = Store.mark_info(SWIPE_RIGHT_MARK)
-		if mi.is_empty() and not Store.marks.is_empty():
-			mi = Store.marks[0]
+		# 오른쪽 밀기: 내 정보의 설정대로 표시를 바꾼다(기본은 그 폴더 표시 중에서 고르기).
+		var sw: Dictionary = Store.swipe_setting()
 		item.swipe_left_text = "🗑 삭제"
-		item.swipe_right_text = "" if mi.is_empty() else "%s %s" % [mi["emoji"], mi["name"]]
+		item.swipe_right_text = "🏷️ 표시" if sw["mode"] == "ask" else "%s %s" % [sw["emoji"], sw["name"]]
 		item.swiped.connect(func(dir: int) -> void:
 			if dir < 0:
 				Dlg.delete_with_undo(link)
-			elif not mi.is_empty():
-				var on: bool = Store.toggle_mark(id, str(mi["key"]))
-				Dlg.toast("%s %s %s" % [mi["emoji"], mi["name"], "표시했어요" if on else "표시를 뺐어요"]))
+			else:
+				Dlg.swipe_mark(link, _swipe_folder(link)))
 
 	var margin: MarginContainer = MarginContainer.new()
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -165,7 +173,7 @@ func _make_item(link: Dictionary) -> Pressable:
 
 	var title: Label = Label.new()
 	title.text = str(link["title"]) if not str(link["title"]).is_empty() else domain
-	var marks: String = Store.marks_text(link)
+	var marks: String = Store.marks_text(link, context_folder) if has_context else Store.marks_text(link)
 	if not marks.is_empty():
 		title.text = marks + " " + title.text
 	if is_sel:
@@ -179,8 +187,8 @@ func _make_item(link: Dictionary) -> Pressable:
 
 	var site: String = str(link["site_name"]) if not str(link["site_name"]).is_empty() else domain
 	var meta: String = "%s · %s" % [site, UiKit.format_date(int(link["created_at"]))]
-	if show_folder and not str(link["folder_id"]).is_empty():
-		meta += " · " + Store.folder_label(str(link["folder_id"]))
+	if show_folder and not (link["folder_ids"] as Array).is_empty():
+		meta += " · " + Store.link_folders_label(link)
 	var meta_l: Label = UiKit.muted_label(meta)
 	meta_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	meta_l.custom_minimum_size = Vector2(100, 0)
@@ -214,7 +222,7 @@ func _make_item(link: Dictionary) -> Pressable:
 		pl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pl.custom_minimum_size = Vector2(100, 0)
 		prow.add_child(pl)
-		if Store.cheapest_ids().has(str(link["id"])):
+		if _cheapest.has(str(link["id"])):
 			var badge: PanelContainer = PanelContainer.new()
 			badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			badge.add_theme_stylebox_override("panel", UiKit.box(Color("#DCFCE7"), 12))

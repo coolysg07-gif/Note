@@ -38,7 +38,7 @@ func _init() -> void:
 	_check(a["tags"] == ["여행", "서울"], "태그 정리(# 제거, 중복 제거)")
 	s.update_link(b["id"], {"title": "영상 강의 2", "memo": "메모", "tags": ["공부"]})
 	_check(s.get_link(b["id"])["title"] == "영상 강의 2", "링크 수정")
-	s.move_link(b["id"], f2["id"])
+	s.set_link_folders(b["id"], [f2["id"]])
 	_check(s.links_in_folder(f2["id"]).size() == 1, "링크 이동")
 	_check(not s.find_link_by_url("HTTPS://EXAMPLE.com/a/").is_empty(), "중복 URL 찾기")
 
@@ -77,62 +77,123 @@ func _init() -> void:
 
 	# 폴더 삭제 시 링크는 미분류
 	s3.delete_folder(f1["id"])
-	_check(s3.get_link(a["id"])["folder_id"] == "" and s3.links.size() == 2, "폴더 삭제 시 링크는 미분류로")
+	_check(s3.get_link(a["id"])["folder_ids"] == [] and s3.links.size() == 2, "폴더 삭제 시 링크는 미분류로")
 	s3.delete_link(a["id"])
 	_check(s3.links.size() == 1, "링크 삭제")
 
-	# 폴더 이모지, 표시, 여러 개 정리, 되돌리기
+	# 여러 폴더에 담기
 	var s4: Storage = Storage.new()
 	s4.data_path = path
 	s4.load_data()
-	var fe: Dictionary = s4.add_folder("장보기", "🛒")
-	_check(s4.folder_label(fe["id"]) == "🛒 장보기" and s4.folder_label("") == "미분류", "폴더 이모지 표시")
-	s4.update_folder(fe["id"], "마트", "🥛")
-	_check(s4.folder_label(fe["id"]) == "🥛 마트", "폴더 이름/이모지 바꾸기")
-	var x1: Dictionary = s4.add_link({"url": "https://m.com/1", "tags": ["우유", "🎁"], "marks": ["bought", "없는표시", "like"]})
+	var fruit: Dictionary = s4.add_folder("과일", "🍎")
+	var food: Dictionary = s4.add_folder("음식", "🍳")
+	_check(s4.folder_label(fruit["id"]) == "🍎 과일" and s4.folder_label("") == "미분류", "폴더 이모지 표시")
+	var ap: Dictionary = s4.add_link({"url": "https://m.com/apple", "title": "사과", "folder_ids": [fruit["id"], food["id"], "없는폴더", fruit["id"]]})
+	_check(ap["folder_ids"] == [fruit["id"], food["id"]], "여러 폴더 (모르는/중복 폴더 제거)")
+	_check(s4.links_in_folder(fruit["id"]).size() == 1 and s4.links_in_folder(food["id"]).size() == 1 and s4.links_in_folder("").is_empty(), "두 폴더 모두에 보임, 미분류엔 없음")
+	_check(s4.link_folders_label(ap) == "🍎 과일, 🍳 음식", "담긴 폴더 이름들")
+
+	# 폴더마다 따로인 표시
+	var fm: Array = s4.folder_marks(fruit["id"])
+	var gm: Array = s4.folder_marks(food["id"])
+	_check(fm.size() == 4 and gm.size() == 4 and fm[0]["key"] != gm[0]["key"], "새 폴더는 기본 표시 4개를 따로 가짐")
+	var ripe: Dictionary = s4.add_mark(fruit["id"], "🟢", "익음")
+	_check(s4.folder_marks(fruit["id"]).size() == 5 and s4.folder_marks(food["id"]).size() == 4, "표시 추가는 그 폴더에만")
+	s4.toggle_mark(ap["id"], ripe["key"])
+	s4.toggle_mark(ap["id"], gm[0]["key"])
+	_check(s4.marks_text(s4.get_link(ap["id"]), fruit["id"]) == "🟢" and s4.marks_text(s4.get_link(ap["id"]), food["id"]) == "❤️", "폴더별 표시 글자")
+	_check(s4.marks_text(s4.get_link(ap["id"])) == "🟢 ❤️", "폴더 밖에서는 전부")
+	_check(s4.links_with_kind("❤️", "찜").size() == 1 and s4.links_with_kind("🟢", "익음").size() == 1, "표시 종류로 모아 보기")
+	_check(s4.all_mark_kinds().size() == 5, "표시 종류(같은 이모지+이름은 하나로): %d" % s4.all_mark_kinds().size())
+	_check(s4.search("익음").size() == 1, "표시 이름으로 검색")
+	s4.set_link_folders(ap["id"], [food["id"]])
+	_check(s4.get_link(ap["id"])["marks"] == [gm[0]["key"]], "폴더에서 빼면 그 폴더 표시도 빠짐")
+	_check(not s4.toggle_mark(ap["id"], gm[0]["key"]) and s4.get_link(ap["id"])["marks"].is_empty(), "표시 끄기")
+	s4.toggle_mark(ap["id"], ripe["key"])
+	_check(s4.get_link(ap["id"])["marks"].is_empty(), "담기지 않은 폴더의 표시는 붙지 않음")
+	s4.update_mark(gm[1]["key"], "🛍️", "샀음")
+	_check(s4.mark_info(gm[1]["key"])["name"] == "샀음" and s4.folder_marks(fruit["id"])[1]["name"] == "구매함", "표시 고치기는 그 폴더만")
+	s4.move_mark(ripe["key"], -1)
+	_check(s4.folder_marks(fruit["id"])[3]["key"] == ripe["key"], "표시 순서 바꾸기")
+	s4.delete_mark(ripe["key"])
+	_check(s4.mark_info(ripe["key"]).is_empty() and s4.folder_marks(fruit["id"]).size() == 4, "표시 지우기")
+
+	# 여러 개 정리, 되돌리기
+	var x1: Dictionary = s4.add_link({"url": "https://m.com/1", "tags": ["우유", "🎁"]})
 	var x2: Dictionary = s4.add_link({"url": "https://m.com/2", "tags": ["우유"]})
-	_check(x1["marks"] == ["like", "bought"], "표시 정리(순서 고정, 모르는 값 제거)")
-	_check(s4.toggle_mark(x2["id"], "later") and s4.links_with_mark("later").size() == 1, "표시 켜기")
-	_check(not s4.toggle_mark(x2["id"], "later") and s4.links_with_mark("later").is_empty(), "표시 끄기")
-	_check(s4.search("구매함").size() == 1 and s4.search("🎁").size() == 1, "표시 이름, 이모지 태그로 검색")
-	_check(s4.marks_text(x1) == "❤️ ✅", "표시 이모지 글자")
 	var tags: Array[Dictionary] = s4.all_tags()
 	_check(tags[0]["tag"] == "우유" and tags[0]["count"] == 2, "많이 쓴 태그 먼저")
-	s4.move_links([x1["id"], x2["id"]], fe["id"])
-	_check(s4.links_in_folder(fe["id"]).size() == 2, "여러 개 이동")
+	s4.set_links_folders([x1["id"], x2["id"]], [fruit["id"], food["id"]])
+	_check(s4.links_in_folder(fruit["id"]).size() == 2 and s4.links_in_folder(food["id"]).size() == 3, "여러 개를 여러 폴더에")
+	s4.toggle_mark(x1["id"], fm[0]["key"])
 	var saved: Dictionary = s4.get_link(x1["id"]).duplicate(true)
 	s4.delete_link(x1["id"], true)
 	s4.restore_link(saved)
-	_check(s4.get_link(x1["id"])["marks"] == ["like", "bought"] and s4.links_in_folder(fe["id"]).size() == 2, "삭제 되돌리기")
-	_check(s4.delete_links([x1["id"], x2["id"], "없음"]) == 2 and s4.links_in_folder(fe["id"]).is_empty(), "여러 개 삭제")
+	_check(s4.get_link(x1["id"])["marks"] == [fm[0]["key"]] and s4.links_in_folder(fruit["id"]).size() == 2, "삭제 되돌리기")
+	s4.delete_folder(fruit["id"])
+	_check(s4.get_link(x1["id"])["folder_ids"] == [food["id"]] and s4.get_link(x1["id"])["marks"].is_empty(), "폴더 삭제: 다른 폴더엔 남고 그 폴더 표시는 빠짐")
+	_check(s4.delete_links([x1["id"], x2["id"], "없음"]) == 2, "여러 개 삭제")
+
+	# 설정, 사진
+	_check(s4.swipe_setting()["mode"] == "ask", "오른쪽 밀기 기본은 매번 고르기")
+	s4.set_swipe_setting({"mode": "mark", "emoji": "✅", "name": "구매함"})
+	_check(s4.find_mark(food["id"], "✅", "구매함").is_empty() and not s4.find_mark("", "✅", "구매함").is_empty(), "설정한 표시를 폴더에서 찾기(없으면 빈 값)")
+	var png: String = "user://test_photo.png"
+	var im: Image = Image.create(800, 600, false, Image.FORMAT_RGB8)
+	im.fill(Color.ORANGE)
+	im.save_png(png)
+	var pr: Dictionary = PhotoFiles.import_file(png, s4.new_photo_id())
+	_check(pr["ok"] and FileAccess.file_exists(pr["path"]) and FileAccess.file_exists(pr["thumb"]) and pr["w"] == 800, "사진 복사 + 작은 사진 만들기")
+	var thumb_img: Image = Image.load_from_file(pr["thumb"])
+	_check(thumb_img.get_height() == 360, "작은 사진은 짧은 변 360")
+	_check(not PhotoFiles.import_file("user://nope.png", "x")["ok"], "없는 파일은 실패")
+	var ph: Dictionary = s4.add_photo(food["id"], pr)
+	_check(s4.photos_in_folder(food["id"]).size() == 1, "폴더에 사진 추가")
 	var s5: Storage = Storage.new()
 	s5.data_path = path
 	s5.load_data()
-	_check(s5.folder_label(fe["id"]) == "🥛 마트", "재시작 후 폴더 이모지 유지")
+	_check(s5.photos.size() == 1 and s5.swipe_setting()["name"] == "구매함" and s5.folder_marks(food["id"])[1]["name"] == "샀음", "재시작 후 사진/설정/표시 유지")
+	_check(s5.export_to(bak) == OK and not FileAccess.get_file_as_string(bak).contains("\"photos\""), "백업 파일엔 사진 없음")
+	s5.delete_photo(ph["id"])
+	_check(s5.photos.is_empty() and not FileAccess.file_exists(pr["path"]) and not FileAccess.file_exists(pr["thumb"]), "사진 삭제 시 파일도 삭제")
+	DirAccess.remove_absolute(png)
 
-	# 표시 직접 만들기
+	# 예전(버전 1) 데이터 옮기기
+	var v1: Dictionary = {"version": 1,
+		"marks": [{"key": "like", "emoji": "❤️", "name": "찜"}, {"key": "bought", "emoji": "✅", "name": "구매함"}, {"key": "m9", "emoji": "🍜", "name": "맛집"}],
+		"folders": [{"id": "F1", "name": "장보기", "emoji": "🛒", "order": 0}, {"id": "F2", "name": "여행", "order": 1}],
+		"links": [{"id": "L1", "url": "https://a.com/1", "folder_id": "F1", "marks": ["like", "m9"]},
+			{"id": "L2", "url": "https://a.com/2", "folder_id": "", "marks": ["bought"]}]}
+	var fv: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+	fv.store_string(JSON.stringify(v1))
+	fv.close()
 	var s6: Storage = Storage.new()
 	s6.data_path = path
 	s6.load_data()
-	var mk: Dictionary = s6.add_mark("🍜", "맛집후보")
-	_check(s6.marks.size() == 5 and s6.mark_info(mk["key"])["name"] == "맛집후보", "표시 추가")
-	s6.update_mark("like", "💖", "좋아요")
-	_check(s6.mark_info("like")["emoji"] == "💖", "표시 고치기")
-	var y1: Dictionary = s6.add_link({"url": "https://y.com/1", "marks": ["bought", mk["key"]]})
-	s6.move_mark(mk["key"], -1)
-	_check(s6.marks[3]["key"] == mk["key"], "표시 순서 바꾸기")
-	s6.delete_mark("bought")
-	_check(s6.mark_info("bought").is_empty() and s6.get_link(y1["id"])["marks"] == [mk["key"]], "표시 지우면 링크에서도 빠짐")
+	_check(s6.folder_marks("F1").size() == 3 and s6.folder_marks("F2").size() == 3 and s6.folder_marks("").size() == 3, "예전 표시는 모든 폴더와 미분류에 복사")
+	_check(s6.get_link("L1")["folder_ids"] == ["F1"] and s6.get_link("L2")["folder_ids"] == [], "folder_id → folder_ids")
+	_check(s6.marks_text(s6.get_link("L1")) == "❤️ 🍜" and s6.marks_text(s6.get_link("L2")) == "✅", "링크 표시 유지")
+	s6.delete_mark(s6.folder_marks("F2")[0]["key"])
+	_check(s6.marks_text(s6.get_link("L1")) == "❤️ 🍜", "다른 폴더 표시를 지워도 영향 없음")
+	var bk: FileAccess = FileAccess.open(bak, FileAccess.WRITE)
+	bk.store_string(JSON.stringify(v1))
+	bk.close()
+	var s6b: Storage = Storage.new()
+	s6b.data_path = "user://test_v1b.json"
+	var rr: Dictionary = s6b.import_from(bak, false)
+	_check(rr["ok"] and s6b.links.size() == 2 and s6b.marks_text(s6b.get_link("L1")) == "❤️ 🍜", "예전 백업 파일도 불러오기")
+	DirAccess.remove_absolute("user://test_v1b.json")
+
+	# 폴더 공유 코드
 	var s7: Storage = Storage.new()
 	s7.data_path = path
 	s7.load_data()
-	_check(s7.marks.size() == 4 and s7.mark_info("like")["name"] == "좋아요", "재시작 후 표시 목록 유지")
-
-	# 폴더 공유 코드
 	var sf: Dictionary = s7.add_folder("캠핑", "🏕️")
-	s7.add_link({"url": "https://camp.com/a", "title": "텐트", "folder_id": sf["id"], "price": 120000, "amount_text": "1개",
-		"tags": ["캠핑"], "marks": [mk["key"], "like"], "memo": "가을에"})
-	s7.add_link({"url": "https://camp.com/b", "title": "의자 🪑", "folder_id": sf["id"]})
+	var cmk: Dictionary = s7.add_mark(sf["id"], "🔥", "필수")
+	var heart: String = s7.find_mark(sf["id"], "❤️", "찜")
+	s7.add_link({"url": "https://camp.com/a", "title": "텐트", "folder_ids": [sf["id"]], "price": 120000, "amount_text": "1개",
+		"tags": ["캠핑"], "marks": [cmk["key"], heart], "memo": "가을에"})
+	s7.add_link({"url": "https://camp.com/b", "title": "의자 🪑", "folder_ids": [sf["id"]]})
 	var code: String = ShareCode.encode(s7.folder_share_payload(sf["id"]))
 	_check(code.begins_with("LN1.") and not code.contains("텐트") and not code.contains("camp.com"), "코드는 내용을 그대로 드러내지 않음")
 	var msg: String = "[LinkNote] 폴더\n복사해서 쓰세요\n\n" + code + "\n"
@@ -149,19 +210,17 @@ func _init() -> void:
 	var o: Storage = Storage.new()
 	o.data_path = other_path
 	o.load_data()
-	o.add_folder("캠핑")
-	o.add_link({"url": "https://camp.com/b", "title": "이미 있던 의자"})
+	var mine: Dictionary = o.add_folder("캠핑")
+	o.add_link({"url": "https://camp.com/b", "title": "이미 있던 의자", "folder_ids": [mine["id"]]})
 	_check(o.unique_folder_name("캠핑") == "캠핑 (2)", "같은 이름 폴더는 (2) 제안")
 	var res: Dictionary = o.import_shared_folder(dec["data"], "우리 캠핑", "⛺")
-	_check(res["added"] == 1 and res["skipped"] == 1, "새 링크만 추가, 이미 있는 주소는 건너뜀")
+	var nf: String = res["folder"]["id"]
+	_check(res["added"] == 1 and res["existing"] == 1, "새 링크 추가, 이미 있는 주소는 새 폴더에도 담음")
+	_check(o.find_link_by_url("https://camp.com/b")["folder_ids"] == [mine["id"], nf], "이미 있던 링크는 두 폴더에")
 	var imported: Dictionary = o.get_link(str(res["new_ids"][0]))
 	_check(imported["title"] == "텐트" and imported["price"] == 120000 and imported["tags"] == ["캠핑"], "링크 내용 유지")
-	_check(o.folder_label(imported["folder_id"]) == "⛺ 우리 캠핑", "다른 제목/이모지로 불러오기")
-	var names: PackedStringArray = PackedStringArray()
-	for k: Variant in imported["marks"]:
-		names.append(str(o.mark_info(str(k))["name"]))
-	_check(names.has("좋아요") and names.has("맛집후보"), "보낸 사람 표시가 받는 쪽에 생김: " + ", ".join(names))
-	_check(o.marks.size() == 6, "기본 4개 + 새 표시 2개")
+	_check(o.folder_label(imported["folder_ids"][0]) == "⛺ 우리 캠핑", "다른 제목/이모지로 불러오기")
+	_check(o.folder_marks(nf).size() == 5 and o.marks_text(imported, nf) == "❤️ 🔥", "보낸 사람 폴더의 표시를 그대로: " + o.marks_text(imported, nf))
 	DirAccess.remove_absolute(other_path)
 
 	# URL 도구

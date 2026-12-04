@@ -207,13 +207,17 @@ func open_link(link: Dictionary) -> void:
 
 
 ## list를 주면 "여러 개 선택"으로 그 목록의 선택 모드를 시작할 수 있다.
+## 표시 버튼: 폴더 안에서 열었으면 그 폴더의 표시, 검색처럼 폴더 밖이면 링크가 담긴 폴더마다 따로 보여 준다.
 func link_menu(link: Dictionary, list: LinkList = null) -> void:
 	var id: String = str(link["id"])
 	var title: String = str(link["title"]) if not str(link["title"]).is_empty() else UrlUtil.domain(str(link["url"]))
 	var items: Array = [
 		{"text": "브라우저로 열기", "icon": "open_external", "call": func() -> void: open_link(link)},
 		{"text": "편집", "icon": "edit", "call": func() -> void: link_editor(link)},
-		{"text": "폴더 이동", "icon": "folder", "call": func() -> void: pick_folder(id)},
+		{"text": "폴더 변경", "icon": "folder", "call": func() -> void:
+			pick_folders(link["folder_ids"], "담을 폴더", func(fids: Array) -> void:
+				Store.set_link_folders(id, fids)
+				toast("'%s'에 담았어요" % Store.link_folders_label(Store.get_link(id))))},
 		{"text": "주소 복사", "icon": "clipboard", "call": func() -> void:
 			DisplayServer.clipboard_set(str(link["url"]))
 			toast("주소를 복사했어요")},
@@ -221,19 +225,26 @@ func link_menu(link: Dictionary, list: LinkList = null) -> void:
 	if list != null:
 		items.append({"text": "여러 개 선택해서 정리", "icon": "check", "call": func() -> void: list.start_selecting(id)})
 	items.append({"text": "삭제", "icon": "trash", "call": func() -> void: delete_with_undo(link)})
-	# 표시(❤️ ✅ ⏰ ⭐)는 누르는 즉시 켜고 끈다. 메뉴는 닫히지 않는다.
+	# 표시는 누르는 즉시 켜고 끈다. 메뉴는 닫히지 않는다.
+	var owners: Array = [list.context_folder] if list != null and list.has_context else Store._owners(link)
 	var marks: Array = (link.get("marks", []) as Array).duplicate()
-	var row: GridContainer = mark_row(marks, func(key: String, _on: bool) -> void: Store.toggle_mark(id, key))
-	actions(title.left(30), items, row)
+	var header: VBoxContainer = VBoxContainer.new()
+	header.add_theme_constant_override("separation", 8)
+	for fid: Variant in owners:
+		if owners.size() > 1:
+			header.add_child(UiKit.muted_label(Store.folder_label(str(fid)), 26))
+		header.add_child(mark_row(marks, func(key: String, _on: bool) -> void: Store.toggle_mark(id, key), str(fid)))
+	actions(title.left(30), items, header)
 
 
-## 표시 켜고 끄기 버튼 묶음(한 줄에 5개, 넘치면 아래 줄). marks는 켜진 key 배열(이 함수가 직접 고친다). on_toggle(key, on)
-func mark_row(marks: Array, on_toggle: Callable) -> GridContainer:
+## 표시 켜고 끄기 버튼 묶음(한 줄에 5개, 넘치면 아래 줄). folder_id 폴더의 표시만 보여 준다.
+## marks는 켜진 key 배열(이 함수가 직접 고친다). on_toggle(key, on)
+func mark_row(marks: Array, on_toggle: Callable, folder_id: String) -> GridContainer:
 	var row: GridContainer = GridContainer.new()
 	row.columns = MarkFilter.PER_ROW
 	row.add_theme_constant_override("h_separation", 10)
 	row.add_theme_constant_override("v_separation", 10)
-	for m: Dictionary in Store.marks:
+	for m: Dictionary in Store.folder_marks(folder_id):
 		var key: String = m["key"]
 		var b: Button = Button.new()
 		b.toggle_mode = true
@@ -275,25 +286,151 @@ func delete_with_undo(link: Dictionary) -> void:
 		func() -> void: Store.purge_thumb(str(copy["thumbnail_path"])))
 
 
-func _folder_items(on_pick: Callable) -> Array:
-	var items: Array = [{"text": "미분류", "icon": "folder", "call": func() -> void: on_pick.call("")}]
-	for f: Dictionary in Store.sorted_folders():
+## 여러 폴더 고르기. 고른 폴더는 색이 바뀌고 오른쪽에 ✓. 하나도 안 고르면 미분류.
+## on_done(고른 폴더 id 배열)
+func pick_folders(selected: Array, title: String, on_done: Callable) -> void:
+	var chosen: Array = selected.duplicate()
+	var box: VBoxContainer = VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	var folders: Array[Dictionary] = Store.sorted_folders()
+	if folders.is_empty():
+		box.add_child(UiKit.muted_label("폴더가 없어요. 폴더 탭에서 '새 폴더'를 먼저 만들어 주세요.", 30))
+	for f: Dictionary in folders:
 		var fid: String = str(f["id"])
-		items.append({"text": Store.folder_label(fid), "icon": "folder", "call": func() -> void: on_pick.call(fid)})
-	return items
+		var b: Button = UiKit.button("")
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.clip_text = true
+		var off: StyleBoxFlat = UiKit.card()
+		var on_sb: StyleBoxFlat = UiKit.box(UiKit.COLOR_SOFT, 24)
+		on_sb.set_border_width_all(4)
+		on_sb.border_color = UiKit.COLOR_ACCENT
+		for st: String in ["normal", "hover", "focus"]:
+			b.add_theme_stylebox_override(st, off)
+		for st: String in ["pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(st, on_sb)
+		for st: StyleBoxFlat in [off, on_sb]:
+			st.content_margin_left = 28
+			st.content_margin_right = 28
+		var paint: Callable = func(on: bool) -> void:
+			b.text = Store.folder_label(fid)
+			b.icon = UiKit.icon("check") if on else null
+			b.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			for c: String in ["icon_normal_color", "icon_pressed_color", "icon_hover_color", "icon_hover_pressed_color", "icon_focus_color"]:
+				b.add_theme_color_override(c, UiKit.COLOR_ACCENT)
+		b.set_pressed_no_signal(chosen.has(fid))
+		paint.call(chosen.has(fid))
+		b.toggled.connect(func(on: bool) -> void:
+			if on and not chosen.has(fid):
+				chosen.append(fid)
+			elif not on:
+				chosen.erase(fid)
+			paint.call(on))
+		box.add_child(b)
+	var note: Label = UiKit.muted_label("여러 폴더를 고를 수 있어요. 하나도 고르지 않으면 '미분류'예요.", 26)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size = Vector2(100, 0)
+	box.add_child(note)
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(box)
+	scroll.custom_minimum_size = Vector2(0, minf(folders.size() * 132.0 + 90.0, 1000.0))
+	_modal(title, scroll, "확인", func() -> bool:
+		on_done.call(chosen)
+		return true)
 
 
-func pick_folder(link_id: String) -> void:
-	actions("폴더 선택", _folder_items(func(fid: String) -> void: Store.move_link(link_id, fid)))
+## 여러 링크의 폴더를 한 번에 바꾼다. 처음에는 모든 링크에 공통인 폴더가 골라져 있다.
+func pick_folders_many(ids: Array, on_done: Callable) -> void:
+	var common: Array = []
+	var first: bool = true
+	for id: Variant in ids:
+		var fids: Array = Store.get_link(str(id)).get("folder_ids", [])
+		if first:
+			common = fids.duplicate()
+			first = false
+		else:
+			common = common.filter(func(x: Variant) -> bool: return fids.has(x))
+	pick_folders(common, "%d개를 담을 폴더" % ids.size(), func(fids: Array) -> void:
+		Store.set_links_folders(ids, fids)
+		var label: String = "미분류" if fids.is_empty() else ", ".join(PackedStringArray(fids.map(func(x: Variant) -> String: return Store.folder_label(str(x)))))
+		toast("%d개를 '%s'에 담았어요" % [ids.size(), label])
+		on_done.call())
 
 
-func pick_folder_many(ids: Array, on_done: Callable) -> void:
-	actions("%d개를 옮길 폴더" % ids.size(), _folder_items(func(fid: String) -> void:
-		Store.move_links(ids, fid)
-		toast("%d개를 '%s'로 옮겼어요" % [ids.size(), Store.folder_label(fid)])
-		on_done.call()))
+## 오른쪽으로 밀었을 때. 설정이 특정 표시면 그 폴더에서 같은 표시를 켜고 끄고,
+## 그 폴더에 그 표시가 없거나 설정이 "매번 고르기"면 그 폴더의 표시 중에서 고르게 한다.
+func swipe_mark(link: Dictionary, folder_id: String) -> void:
+	var s: Dictionary = Store.swipe_setting()
+	if s["mode"] == "mark":
+		var key: String = Store.find_mark(folder_id, str(s["emoji"]), str(s["name"]))
+		if not key.is_empty():
+			var on: bool = Store.toggle_mark(str(link["id"]), key)
+			toast("%s %s %s" % [s["emoji"], s["name"], "표시했어요" if on else "표시를 뺐어요"])
+			return
+	pick_mark(link, folder_id)
 
 
+## 표시 하나 고르기(누르면 켜고 끄고 바로 닫힌다).
+func pick_mark(link: Dictionary, folder_id: String) -> void:
+	var id: String = str(link["id"])
+	var list: Array = Store.folder_marks(folder_id)
+	if list.is_empty():
+		toast("이 폴더에는 표시가 없어요. ✏️ 편집에서 만들어 주세요")
+		return
+	var items: Array = []
+	var cur: Array = Store.get_link(id).get("marks", [])
+	for m: Dictionary in list:
+		var key: String = m["key"]
+		var on: bool = cur.has(key)
+		items.append({"text": "%s  %s%s" % [m["emoji"], m["name"], "   ✓ 켜짐" if on else ""], "call": func() -> void:
+			var now_on: bool = Store.toggle_mark(id, key)
+			toast("%s %s %s" % [m["emoji"], m["name"], "표시했어요" if now_on else "표시를 뺐어요"])})
+	actions("어떤 표시로 바꿀까요?", items)
+
+
+## 내 정보 > 오른쪽 스와이프: 매번 고르기 / 특정 표시만. 모든 폴더의 표시 종류를 스크롤 목록으로 보여 준다.
+func swipe_settings() -> void:
+	var cur: Dictionary = Store.swipe_setting()
+	var opts: Array = [{"label": "🏷️ 매번 고르기 (기본)", "value": {"mode": "ask"}}]
+	for k: Dictionary in Store.all_mark_kinds():
+		opts.append({"label": "%s %s만" % [k["emoji"], k["name"]], "value": {"mode": "mark", "emoji": k["emoji"], "name": k["name"]}})
+	var box: VBoxContainer = VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	var holder: Array = []
+	for o: Dictionary in opts:
+		var v: Dictionary = o["value"]
+		var active: bool = v["mode"] == cur["mode"] and (v["mode"] == "ask" or (v["emoji"] == cur.get("emoji") and v["name"] == cur.get("name")))
+		var b: Button = UiKit.button(str(o["label"]))
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.focus_mode = Control.FOCUS_NONE
+		var sb: StyleBoxFlat = UiKit.box(UiKit.COLOR_SOFT, 24) if active else UiKit.card()
+		if active:
+			sb.set_border_width_all(4)
+			sb.border_color = UiKit.COLOR_ACCENT
+		sb.content_margin_left = 28
+		for st: String in ["normal", "hover", "pressed", "focus"]:
+			b.add_theme_stylebox_override(st, sb)
+		if active:
+			UiKit.tint_icon(b, "check", UiKit.COLOR_ACCENT)
+			b.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		b.pressed.connect(func() -> void:
+			Store.set_swipe_setting(v)
+			toast("오른쪽 밀기: " + str(o["label"]))
+			(holder[0] as Node).queue_free())
+		box.add_child(b)
+	var note: Label = UiKit.muted_label("특정 표시를 골랐는데 그 폴더에 같은 표시가 없으면, 그 폴더의 표시 중에서 고르게 해요.", 26)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size = Vector2(100, 0)
+	box.add_child(note)
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(box)
+	scroll.custom_minimum_size = Vector2(0, minf(opts.size() * 130.0 + 90.0, 1000.0))
+	holder.append(_modal("오른쪽으로 밀 때", scroll, "닫기", func() -> bool: return true, false))
 ## 이모지 + 이름 입력 묶음(폴더, 표시, 폴더 불러오기에서 같이 쓴다).
 ## 반환: {box, name_edit, state}. state["emoji"]가 고른 이모지. empty_icon: 안 골랐을 때 흐리게 보여 줄 모양.
 func _emoji_name_form(name_text: String, emoji: String, empty_icon: String, allow_none: bool) -> Dictionary:
@@ -366,22 +503,23 @@ func folder_editor(id: String = "") -> void:
 
 # ---------- 표시 관리 ----------
 
-## 표시 목록: 눌러서 고치기, 순서 바꾸기, 지우기, 새로 만들기.
-func mark_manager() -> void:
+## 폴더의 표시 목록: 눌러서 고치기, 순서 바꾸기, 지우기, 새로 만들기. 표시는 폴더마다 따로다.
+func mark_manager(folder_id: String) -> void:
+	var marks: Array = Store.folder_marks(folder_id)
 	var box: VBoxContainer = VBoxContainer.new()
 	box.add_theme_constant_override("separation", 12)
 	var holder: Array = []
 	var rebuild: Callable = func() -> void:
 		(holder[0] as Node).queue_free()
-		mark_manager.call_deferred()
-	var n: int = Store.marks.size()
+		mark_manager.call_deferred(folder_id)
+	var n: int = marks.size()
 	for i: int in n:
-		var m: Dictionary = Store.marks[i]
+		var m: Dictionary = marks[i]
 		var key: String = m["key"]
 		var row: HBoxContainer = HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		var b: Button = UiKit.button("%s  %s" % [m["emoji"], m["name"]], func() -> void:
-			mark_editor(key, rebuild))
+			mark_editor(key, folder_id, rebuild))
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.clip_text = true
@@ -394,7 +532,7 @@ func mark_manager() -> void:
 			mv.disabled = not pair[2]
 			row.add_child(mv)
 		var del: Button = UiKit.button("", func() -> void:
-			var cnt: int = Store.links_with_mark(key).size()
+			var cnt: int = Storage.filter_by_mark(Store.links, key).size()
 			confirm("'%s %s' 표시를 지울까요?%s" % [m["emoji"], m["name"],
 				("\n링크 %d개에서 이 표시가 빠져요." % cnt) if cnt > 0 else ""], func() -> void:
 					Store.delete_mark(key)
@@ -403,7 +541,7 @@ func mark_manager() -> void:
 		del.custom_minimum_size = Vector2(110, UiKit.MIN_TOUCH)
 		row.add_child(del)
 		box.add_child(row)
-	var add: Button = UiKit.icon_button("새 표시 만들기", "plus", func() -> void: mark_editor("", rebuild))
+	var add: Button = UiKit.icon_button("새 표시 만들기", "plus", func() -> void: mark_editor("", folder_id, rebuild))
 	box.add_child(add)
 	var scroll: ScrollContainer = ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -411,11 +549,11 @@ func mark_manager() -> void:
 	scroll.add_child(box)
 	# 줄 높이(버튼 120 + 간격 12) × (표시 수 + 만들기 버튼), 너무 길면 스크롤
 	scroll.custom_minimum_size = Vector2(0, minf((n + 1) * 132.0, 1100.0))
-	holder.append(_modal("표시 관리", scroll, "닫기", func() -> bool: return true, false))
+	holder.append(_modal("표시 관리 — %s" % Store.folder_label(folder_id), scroll, "닫기", func() -> bool: return true, false))
 
 
 ## 표시 하나 만들기(key가 비었을 때) 또는 고치기. on_done: 저장 뒤 실행.
-func mark_editor(key: String, on_done: Callable = Callable()) -> void:
+func mark_editor(key: String, folder_id: String, on_done: Callable = Callable()) -> void:
 	var m: Dictionary = Store.mark_info(key) if not key.is_empty() else {}
 	var form: Dictionary = _emoji_name_form(str(m.get("name", "")), str(m.get("emoji", "🏷️")), "🏷️", false)
 	var name_edit: LineEdit = form["name_edit"]
@@ -428,7 +566,7 @@ func mark_editor(key: String, on_done: Callable = Callable()) -> void:
 		if em.is_empty():
 			em = "🏷️"
 		if m.is_empty():
-			Store.add_mark(em, nm)
+			Store.add_mark(folder_id, em, nm)
 		else:
 			Store.update_mark(key, em, nm)
 		if on_done.is_valid():
@@ -502,8 +640,8 @@ func import_folder(text: String = "") -> void:
 			return false
 		var res: Dictionary = Store.import_shared_folder(data, n, str(form["state"]["emoji"]))
 		var msg: String = "'%s' 폴더에 링크 %d개를 추가했어요." % [Store.folder_label(str(res["folder"]["id"])), res["added"]]
-		if int(res["skipped"]) > 0:
-			msg += "\n이미 저장된 링크 %d개는 건너뛰었어요." % res["skipped"]
+		if int(res["existing"]) > 0:
+			msg += "\n이미 저장돼 있던 링크 %d개도 이 폴더에 함께 담았어요." % res["existing"]
 		info("불러왔어요", msg)
 		_fill_previews(res["new_ids"])
 		return true)
@@ -536,6 +674,141 @@ func fill_missing_thumbnails() -> void:
 	await _fill_previews(ids)
 
 
+# ---------- 사진 ----------
+
+## 폴더 안 + 버튼: 링크 추가 / 사진 추가.
+func add_menu(folder_id: String, on_photos: Callable = Callable()) -> void:
+	actions("무엇을 추가할까요?", [
+		{"text": "링크 추가", "icon": "plus", "call": func() -> void: link_editor({}, "", folder_id)},
+		{"text": "사진 추가 (사진첩에서)", "icon": "import", "call": func() -> void: add_photos(folder_id, on_photos)},
+	])
+
+
+## 사진첩(안드로이드) 또는 파일 창(PC)에서 여러 장을 골라 폴더에 넣는다. on_done: 넣은 뒤 실행.
+func add_photos(folder_id: String, on_done: Callable = Callable()) -> void:
+	var fd: FileDialog = FileDialog.new()
+	fd.file_mode = FileDialog.FILE_MODE_OPEN_FILES
+	fd.access = FileDialog.ACCESS_FILESYSTEM
+	fd.use_native_dialog = true
+	fd.filters = PackedStringArray(["*.jpg, *.jpeg, *.png, *.webp ; 사진", "image/jpeg, image/png, image/webp ; 사진"])
+	fd.title = "추가할 사진"
+	var done: Callable = func(paths: PackedStringArray) -> void:
+		fd.queue_free()
+		_import_photos(folder_id, paths, on_done)
+	fd.files_selected.connect(done)
+	fd.file_selected.connect(func(p: String) -> void: done.call(PackedStringArray([p])))
+	fd.canceled.connect(fd.queue_free)
+	get_tree().root.add_child(fd)
+	fd.popup_centered(Vector2i(900, 1200))
+
+
+func _import_photos(folder_id: String, paths: PackedStringArray, on_done: Callable) -> void:
+	var ok: int = 0
+	var fail: int = 0
+	for p: String in paths:
+		var r: Dictionary = PhotoFiles.import_file(p, Store.new_photo_id())
+		if r["ok"]:
+			Store.add_photo(folder_id, r)
+			ok += 1
+		else:
+			fail += 1
+	if ok > 0:
+		toast("사진 %d장을 넣었어요%s" % [ok, (" (%d장은 읽지 못했어요)" % fail) if fail > 0 else ""])
+		if on_done.is_valid():
+			on_done.call()
+	elif fail > 0:
+		toast("사진을 읽지 못했어요 (JPG, PNG, WebP만 돼요)")
+
+
+## 사진 크게 보기. 좌우로 밀거나 ‹ › 로 넘기고, 가운데를 누르면 닫는다. 편집 기능은 없다.
+func photo_viewer(list: Array[Dictionary], index: int) -> void:
+	if list.is_empty():
+		return
+	var state: Dictionary = {"i": clampi(index, 0, list.size() - 1), "down": Vector2.ZERO, "pressing": false}
+	var layer: CanvasLayer = CanvasLayer.new()
+	layer.layer = 60
+	var bg: ColorRect = ColorRect.new()
+	bg.color = Color.BLACK
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(bg)
+	var img: TextureRect = TextureRect.new()
+	img.set_anchors_preset(Control.PRESET_FULL_RECT)
+	img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	img.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bg.add_child(img)
+	var counter: Label = Label.new()
+	counter.add_theme_font_size_override("font_size", 34)
+	counter.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
+	counter.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	counter.position.y = 40
+	counter.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	counter.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	counter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bg.add_child(counter)
+	var show: Callable = func() -> void:
+		var p: Dictionary = list[state["i"]]
+		var full: Image = Image.load_from_file(str(p["path"])) if FileAccess.file_exists(str(p["path"])) else null
+		img.texture = ImageTexture.create_from_image(full) if full != null and not full.is_empty() else null
+		if img.texture == null:
+			img.texture = UiKit.thumb_texture(str(p["thumb"]))
+		counter.text = "%d / %d   (가운데를 누르면 닫혀요)" % [int(state["i"]) + 1, list.size()]
+	var go: Callable = func(d: int) -> void:
+		var j: int = int(state["i"]) + d
+		if j >= 0 and j < list.size():
+			state["i"] = j
+			show.call()
+	for pair: Array in [["‹", -1, Control.PRESET_CENTER_LEFT], ["›", 1, Control.PRESET_CENTER_RIGHT]]:
+		var b: Button = Button.new()
+		b.text = pair[0]
+		b.flat = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 96)
+		for c: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			b.add_theme_color_override(c, Color(1, 1, 1, 0.7))
+		b.custom_minimum_size = Vector2(140, 300)
+		b.set_anchors_and_offsets_preset(pair[2])
+		b.grow_horizontal = Control.GROW_DIRECTION_BEGIN if pair[1] > 0 else Control.GROW_DIRECTION_END
+		b.grow_vertical = Control.GROW_DIRECTION_BOTH
+		b.pressed.connect(func() -> void: go.call(pair[1]))
+		bg.add_child(b)
+	bg.gui_input.connect(func(e: InputEvent) -> void:
+		var pos: Variant = null
+		var pressed: bool = false
+		if e is InputEventScreenTouch:
+			pos = (e as InputEventScreenTouch).position
+			pressed = (e as InputEventScreenTouch).pressed
+		elif e is InputEventMouseButton and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			pos = (e as InputEventMouseButton).position
+			pressed = (e as InputEventMouseButton).pressed
+		if pos == null:
+			return
+		if pressed:
+			state["down"] = pos
+			state["pressing"] = true
+		elif state["pressing"]:
+			state["pressing"] = false
+			var dx: float = (pos as Vector2).x - (state["down"] as Vector2).x
+			if absf(dx) > 120.0:
+				go.call(1 if dx < 0 else -1)   # 왼쪽으로 밀면 다음 사진
+			elif (pos as Vector2).distance_to(state["down"]) < 30.0:
+				layer.queue_free())
+	show.call()
+	get_tree().root.add_child(layer)
+
+
+## 사진 길게 누르기: 크게 보기 / 삭제.
+func photo_menu(list: Array[Dictionary], index: int) -> void:
+	var p: Dictionary = list[index]
+	actions("사진", [
+		{"text": "크게 보기", "icon": "open_external", "call": func() -> void: photo_viewer(list, index)},
+		{"text": "삭제", "icon": "trash", "call": func() -> void:
+			confirm("이 사진을 삭제할까요?\n앱 안에 넣어 둔 사진만 지워지고, 사진첩의 원본은 그대로예요.", func() -> void:
+				Store.delete_photo(str(p["id"]))
+				toast("사진을 삭제했어요"), "삭제")},
+	])
+
+
 ## 링크 추가(link가 비어 있을 때) 또는 편집.
 ## hint: 공유받은 글 전체. 페이지를 못 읽는 쇼핑몰(쿠팡 등)이어도 제목과 용량을 여기서 채울 수 있다.
 func link_editor(link: Dictionary = {}, prefill_url: String = "", folder_id: String = "", hint: String = "") -> void:
@@ -551,15 +824,13 @@ func link_editor(link: Dictionary = {}, prefill_url: String = "", folder_id: Str
 	var amount_edit: LineEdit = UiKit.line_edit("용량/수량 (예: 500g, 1.5L, 12개, 200g x 3)", str(link.get("amount_text", "")))
 	var tags_edit: LineEdit = UiKit.line_edit("태그 (띄어쓰기로 구분)", _tags_text(link))
 	var memo_edit: LineEdit = UiKit.line_edit("한 줄 메모", str(link.get("memo", "")))
-	var folder_opt: OptionButton = OptionButton.new()
-	folder_opt.custom_minimum_size = Vector2(0, UiKit.MIN_TOUCH)
-	var folder_ids: Array[String] = [""]
-	folder_opt.add_item("미분류")
-	var current_folder: String = str(link.get("folder_id", folder_id))
-	for f: Dictionary in Store.sorted_folders():
-		folder_ids.append(str(f["id"]))
-		folder_opt.add_item(Store.folder_label(str(f["id"])))
-	folder_opt.select(maxi(folder_ids.find(current_folder), 0))
+	var chosen_folders: Array = (link.get("folder_ids", []) as Array).duplicate() if editing \
+		else ([] if folder_id.is_empty() else [folder_id])
+	var folder_btn: Button = UiKit.button("")
+	folder_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	folder_btn.clip_text = true
+	folder_btn.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	UiKit.tint_icon(folder_btn, "folder", UiKit.COLOR_MUTED)
 
 	# 주소 아래에 자동 채우기 진행 상황을 보여 준다.
 	var status: Label = UiKit.muted_label("", 28)
@@ -567,7 +838,7 @@ func link_editor(link: Dictionary = {}, prefill_url: String = "", folder_id: Str
 	status.custom_minimum_size = Vector2(100, 0)
 	status.add_theme_color_override("font_color", UiKit.COLOR_ACCENT)
 	status.visible = false
-	for pair: Array in [["주소", url_edit], [null, status], ["제목", title_edit], ["폴더", folder_opt]]:
+	for pair: Array in [["주소", url_edit], [null, status], ["제목", title_edit], ["폴더 (여러 개 가능)", folder_btn]]:
 		if pair[0] != null:
 			box.add_child(UiKit.muted_label(pair[0], 30))
 		box.add_child(pair[1])
@@ -577,7 +848,28 @@ func link_editor(link: Dictionary = {}, prefill_url: String = "", folder_id: Str
 	details.add_theme_constant_override("separation", 14)
 	var marks: Array = (link.get("marks", []) as Array).duplicate()
 	details.add_child(UiKit.muted_label("표시", 30))
-	details.add_child(mark_row(marks, func(_k: String, _on: bool) -> void: pass))
+	# 표시는 폴더마다 따로라, 고른 폴더(없으면 미분류)의 표시를 폴더별로 보여 준다.
+	var marks_box: VBoxContainer = VBoxContainer.new()
+	marks_box.add_theme_constant_override("separation", 8)
+	details.add_child(marks_box)
+	var refresh_folders: Callable = func() -> void:
+		var names: PackedStringArray = PackedStringArray()
+		for fid: Variant in chosen_folders:
+			names.append(Store.folder_label(str(fid)))
+		folder_btn.text = "미분류" if names.is_empty() else ", ".join(names)
+		for c: Node in marks_box.get_children():
+			c.queue_free()
+		var owners: Array = chosen_folders if not chosen_folders.is_empty() else [""]
+		for fid: Variant in owners:
+			if owners.size() > 1:
+				marks_box.add_child(UiKit.muted_label(Store.folder_label(str(fid)), 26))
+			marks_box.add_child(mark_row(marks, func(_k: String, _on: bool) -> void: pass, str(fid)))
+	refresh_folders.call()
+	folder_btn.pressed.connect(func() -> void:
+		pick_folders(chosen_folders, "담을 폴더", func(fids: Array) -> void:
+			chosen_folders.clear()
+			chosen_folders.append_array(fids)
+			refresh_folders.call()))
 	for pair: Array in [["가격", price_edit], ["용량/수량", amount_edit], ["태그", tags_edit], ["메모", memo_edit]]:
 		details.add_child(UiKit.muted_label(pair[0], 30))
 		details.add_child(pair[1])
@@ -646,7 +938,7 @@ func link_editor(link: Dictionary = {}, prefill_url: String = "", folder_id: Str
 			return false
 		var dup: Dictionary = Store.find_link_by_url(url)
 		if not dup.is_empty() and str(dup["id"]) != str(link.get("id", "")):
-			toast("이미 저장된 링크예요 (%s)" % Store.folder_label(str(dup["folder_id"])))
+			toast("이미 저장된 링크예요 (%s)" % Store.link_folders_label(dup))
 			return false
 		var price_text: String = price_edit.text.replace(",", "").replace("원", "").strip_edges()
 		if not price_text.is_empty() and not (price_text.is_valid_int() and price_text.to_int() >= 0):
@@ -659,7 +951,7 @@ func link_editor(link: Dictionary = {}, prefill_url: String = "", folder_id: Str
 			"price": price_text.to_int() if not price_text.is_empty() else 0,
 			"amount_text": amount_edit.text.strip_edges(),
 			"url": url, "title": title_edit.text.strip_edges(),
-			"folder_id": folder_ids[folder_opt.selected],
+			"folder_ids": chosen_folders,
 			"tags": Array(tags_edit.text.replace(",", " ").split(" ", false)),
 			"memo": memo_edit.text.strip_edges(),
 			"marks": marks,
